@@ -23,8 +23,8 @@ The MVP is complete when that journey works with one local collection, without a
 
 ## Local-first release constraints
 
-- **Selected architecture:** React with Vite and the Java 21 Spring Boot REST API run natively on the learner's computer. Only PostgreSQL runs in Docker Compose. Spring Data JPA and Hibernate connect the API to that local database. See [Architecture](Architecture.md) for the API and setup contract.
-- Sprint 1 serves one person on their own computer. The collection lives in PostgreSQL, not in browser storage. After setup, manual CRUD and study must work without internet access, a hosted database, or a cloud account.
+- **Selected architecture:** React + TypeScript with Vite and the Java 21 Spring Boot REST API run natively on the learner's computer. Only local PostgreSQL runs in Docker Compose. Spring Data JPA, Hibernate, and Flyway connect the API to that local database. See [Architecture](Architecture.md) for the API and setup contract.
+- Sprint 1 serves one person on their own computer. The collection lives in PostgreSQL, not in browser storage. After initial dependency and container-image setup, manual CRUD and study must work without internet access, a hosted database, or a cloud account.
 - There is no sign-in or separation between learners. Keep the frontend, API, and database accessible only on the local machine. Do not publish this version as a shared service.
 
 ## What a learner enters
@@ -61,7 +61,7 @@ The MVP is complete when that journey works with one local collection, without a
 
 A study session uses **all saved cards** at the time Study opens, even if the collection is filtered. The initial order matches the unfiltered collection. Exiting and reopening starts a new session. Position is a place in the current set, not a mastery score. Nothing about a study session is saved.
 
-Search is a literal substring match, ignoring case and accents. Spaces still matter. No conversion between Hanzi and Pinyin is required. “No matches” is different from “no cards”: the learner can clear a search without adding a card.
+Search is a literal substring match, ignoring case and accents (so `xuexi` finds `xuéxí` and `lu` finds `lǜ`). Spaces still matter. No Hanzi-to-Pinyin conversion or `v`→`ü` substitution is included in Sprint 1. “No matches” is different from “no cards”: the learner can clear a search without adding a card.
 
 ## Quality bar
 
