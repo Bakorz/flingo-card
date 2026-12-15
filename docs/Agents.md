@@ -18,25 +18,33 @@ Work inside the FlingoCard project. The initial deliverable is a plan, not an ap
 
 ## Implementation conventions
 
-- Use Java 21, Spring Boot MVC, Thymeleaf, Spring Data JPA, MySQL 8, and Maven. Prefer straightforward code over new frameworks or speculative abstractions.
-- Keep HTTP binding and view selection in controllers, validation rules on the form, transactional writes in the service, and ordered reads in the repository. Use constructor injection. Do not bind incoming requests directly to the database entity.
-- Keep the six editable fields consistent across the form, service, persistence, and tests. The server owns IDs, language, and timestamps. A missing edit target must never become a new card.
-- Preserve Unicode end to end. Verify `学习`, `xuéxí`, and `lǜ` after a save and reload. Never strip tones from the value being stored just to make search easier.
-- Render vocabulary as escaped plain text. Use POST and CSRF protection for writes. Keep session navigation in the browser and leave the database unchanged when flipping or shuffling.
-- Reuse the same form for creating and editing. Give controls visible names, preserve focus, and check empty, single-card, and multi-card states. A hidden answer must not be announced early.
+- **Frontend (`frontend/`):** Use React, Vite, and npm. Keep browser routes, the shared create/edit form, loading and error states, and transient study state in React. Use the central API client for relative `/api` calls. Proxy them to Spring Boot in development. Never put database credentials or provider secrets in frontend code or `VITE_*` variables.
+- **Backend (`backend/`):** Use Java 21, Maven, Spring Boot REST controllers, and Spring Data JPA with Hibernate. Use constructor injection. Controllers handle JSON and status codes, request DTOs define validation, services own transactions, and repositories own database reads. Never bind or return JPA entities directly.
+- **Storage:** Run only PostgreSQL in Docker Compose. React + Vite and Spring Boot run natively. Use `database/init/` for first-run provisioning and `database/migrations/` for versioned changes to both UTF-8 databases. Validate the schema with Hibernate. Do not reset the shared `postgres_data` volume to fix an initialization or test failure.
+- Follow the [REST contract](Architecture.md): POST to create, PUT to replace, DELETE to remove. Send the CSRF token for each write. Handle `204` without parsing a body. Keep drafts on failure and never retry a write automatically.
+- Keep the six editable fields consistent across the React form, Java DTOs, persistence, and tests. The server owns IDs, language, and timestamps. A missing edit target must never become a new card.
+- Preserve Unicode end to end. Verify `学习`, `xuéxí`, and `lǜ` after a save and reload. Normalize only comparison copies in the Java search service; never change saved text to make search easier.
+- Render vocabulary as plain text. Give controls visible names, preserve focus, and check empty, single-card, and multi-card states. Do not expose a hidden answer to assistive technology. Flipping, navigating, and shuffling must not trigger database writes.
 
 ## Run and verify after scaffolding
 
-Run the following from the project root **only after** the Maven wrapper, build configuration, database schema, and test configuration exist. Use the wrapper for reproducible builds.
+These are **planned commands**, not evidence that the app exists or has been run. Install JDK 21, a Vite-compatible Node.js release, npm, and Docker with Compose v2. No host PostgreSQL installation is needed. Wait until the Compose definition, scripts, wrapper, lockfile, and test profile exist.
 
-| Task | Unix-like shell | Windows PowerShell |
+1. Follow [local database setup](Architecture.md). Prepare the untracked `.env`, start PostgreSQL with `docker compose up -d --wait postgres` from the project root, then apply pending migrations. Set `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, and `SPRING_DATASOURCE_PASSWORD` separately for the native backend. Use `127.0.0.1:5432`, not the container name. Confirm the test connection actually targets `flingocard_test` as `flingocard_test_app` before any fixture cleanup.
+2. Use the indicated working directory for each command. On Windows PowerShell, replace `./mvnw` with `.\mvnw.cmd`. Run the API and Vite in separate terminals.
+
+| Working directory | Task | Command |
 | --- | --- | --- |
-| Confirm the JDK | `java -version` | `java -version` |
-| Run tests | `./mvnw test` | `.\mvnw.cmd test` |
-| Run all configured checks | `./mvnw verify` | `.\mvnw.cmd verify` |
-| Start locally | `./mvnw spring-boot:run` | `.\mvnw.cmd spring-boot:run` |
+| `backend/` | Run backend tests and configured integration checks | `./mvnw verify` |
+| `backend/` | Start the REST API on `127.0.0.1:8080` | `./mvnw spring-boot:run` |
+| `frontend/` | Install locked dependencies | `npm ci` |
+| `frontend/` | Run Vitest once and build the client | `npm test` then `npm run build` |
+| `frontend/` | Start Vite on `127.0.0.1:5173` | `npm run dev` |
 
-Use the environment variables in [Architecture](Architecture.md) for the local database. Verify that automated tests target a separate disposable database before running them. Check that integration tests actually ran before claiming that a build verified MySQL behavior. For documentation-only work, check spelling of project and file names, local links, story IDs, and consistency instead of requiring Java tooling.
+3. Open `http://127.0.0.1:5173/`. Confirm `/api/health` works through the proxy, then load `/api/flashcards` to verify the database path. A passing health response alone does not prove persistence.
+4. Inspect test reports before claiming PostgreSQL integration passed. For documentation-only edits, verify local links, story IDs, and agreement between the API, UI, and sprint plan instead of trying to run the application.
+
+5. To shut down, stop the native frontend and API, then run `docker compose down` from the project root. Do not add `-v`: both development and test data share the named volume. Only clean test fixtures in the test database.
 
 ## Handoff checklist
 

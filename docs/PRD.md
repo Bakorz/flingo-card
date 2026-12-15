@@ -21,7 +21,11 @@ The MVP is complete when that journey works with one local collection, without a
 | Could ship | Shuffle the study order and add keyboard shortcuts beyond standard keyboard operation. |
 | Later | AI-generated drafts in Sprint 2. Multiple decks, accounts, other languages, quizzes, audio, spaced repetition, streaks, and analytics are outside Sprint 1. |
 
-Sprint 1 serves one person on their own computer. There is no private account boundary between people who can reach the application. Do not publish this version as a shared service.
+## Local-first release constraints
+
+- **Selected architecture:** React with Vite and the Java 21 Spring Boot REST API run natively on the learner's computer. Only PostgreSQL runs in Docker Compose. Spring Data JPA and Hibernate connect the API to that local database. See [Architecture](Architecture.md) for the API and setup contract.
+- Sprint 1 serves one person on their own computer. The collection lives in PostgreSQL, not in browser storage. After setup, manual CRUD and study must work without internet access, a hosted database, or a cloud account.
+- There is no sign-in or separation between learners. Keep the frontend, API, and database accessible only on the local machine. Do not publish this version as a shared service.
 
 ## What a learner enters
 
@@ -61,9 +65,9 @@ Search is a literal substring match, ignoring case and accents. Spaces still mat
 
 ## Quality bar
 
-- After a restart, saved values and edits are intact, and deleted cards have not returned.
+- Saved values and edits survive restarting the frontend and API and recreating the PostgreSQL container with its named volume intact. Deleted cards do not return.
 - The entire core flow works with a keyboard and at narrow phone widths. A hidden answer is also hidden from assistive technology.
-- A failed save never looks successful. A missing card cannot be silently recreated by an edit.
+- A failed load never looks like an empty collection. An unconfirmed save keeps the draft visible and is not automatically repeated. A missing card cannot be silently recreated by an edit.
 - Verify these outcomes with the [Sprint 1 acceptance checks](Sprint.md). No analytics or tracking are needed.
 
 ## Sprint 2 — Generate drafts from scratch

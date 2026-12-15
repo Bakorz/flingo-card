@@ -4,6 +4,8 @@
 
 **Goal:** A learner can create a Mandarin flashcard, study it without seeing the answer first, correct it, and remove it. Saved changes survive a restart. No AI service or user account is required.
 
+**Delivery target:** Run React + Vite and the Java 21 Spring Boot REST API natively. Use Spring Data JPA with local PostgreSQL, the only service in Docker Compose. The timebox is a planning estimate. Check it after the frontend, API, and database first communicate successfully.
+
 [Product requirements](PRD.md) · [Screen design](Design.md) · [Architecture](Architecture.md) · [Contributor guide](Agents.md)
 
 ## Backlog
@@ -26,29 +28,31 @@ Story points estimate relative effort, not hours. The **12-point core** is the r
 
 ### Day 1 — Setup
 
-- [ ] Create the Java 21 Spring Boot project and Maven wrapper. Add the dependencies and local-only configuration described in [Architecture](Architecture.md).
-- [ ] Prepare independent development and test databases with `utf8mb4`. Apply the initial schema and validate it on startup.
-- [ ] Map the flashcard entity. Round-trip a Mandarin term and accented Pinyin in a repository test.
+- [ ] Scaffold `frontend/` with React, Vite, npm, and Vitest. Configure browser routes, a shared API client, and the `/api` development proxy.
+- [ ] Scaffold `backend/` with Java 21, the Maven wrapper, Spring Boot Web, Validation, Security, Data JPA, the PostgreSQL driver, and tests. Implement the health and CSRF endpoints from [Architecture](Architecture.md).
+- [ ] Add `docker-compose.yml` with just the `postgres` service (`postgres:17`), loopback port `127.0.0.1:5432:5432`, a `pg_isready` health check, and the `postgres_data` named volume. Provide `.env.example` and ignore `.env`.
+- [ ] Add first-run scripts under `database/init/` for the UTF-8 databases `flingocard` and `flingocard_test` with separate restricted roles. Run `docker compose up -d --wait postgres` from the project root. Apply the first numbered SQL migration to both and enable Hibernate schema validation.
+- [ ] Round-trip a Mandarin term and accented Pinyin in a JPA integration test. Verify a browser request to `/api/health` reaches the local API through Vite.
 
 ### Day 2 — First complete flow
 
-- [ ] **US-01:** Add the six-field form, validation, save transaction, and redirect. Cover required, optional, blank, and overlong input.
-- [ ] **US-02:** Render the collection, total count, optional details, and empty state. Verify newest-first order.
+- [ ] **US-01:** Connect the six-field React form to `POST /api/flashcards`. Validate the request DTO, persist once, and return `201`. Show field errors for `400` without losing the draft.
+- [ ] **US-02:** Implement `GET /api/flashcards`. Display `items`, `total`, and optional details in newest-first order. Distinguish loading, failure, no matches, and an empty collection.
 
 ### Day 3 — Correct and remove cards
 
-- [ ] **US-03:** Reuse the form for edits. Verify that clearing optional fields persists and that cancel makes no change.
-- [ ] **US-04:** Show the selected word before deletion. Test cancel, confirm, missing IDs, and deleting the last card.
+- [ ] **US-03:** Load the editor with `GET /api/flashcards/{id}` and save with `PUT /api/flashcards/{id}`. Test clearing optional fields, canceling, and a missing ID (`404`).
+- [ ] **US-04:** Show the selected word before `DELETE /api/flashcards/{id}`. Test cancel, successful `204` with no body, failed requests, and deleting the last card.
 
 ### Day 4 — Study
 
-- [ ] **US-05:** Start with the Hanzi prompt. Reveal and hide the answer without writing to the database.
+- [ ] **US-05:** Load the unfiltered list on entering Study. Start with Hanzi only. Keep reveal state in React, without an API call to flip.
 - [ ] **US-06:** Implement Previous, Next, position, and exit. Test zero, one, and multiple cards. Hide the previous answer after every move.
 
 ### Day 5 — Verify core, then search
 
 - [ ] Run A1–A8, fix core defects, and verify keyboard access on a narrow and wide screen.
-- [ ] **US-07:** If capacity allows, implement literal search and clear-search behavior. Verify accent-insensitive matching against MySQL.
+- [ ] **US-07:** If capacity allows, connect search to `GET /api/flashcards?q=xuexi`. Test case and accent folding on Java comparison copies, literal matching, the unfiltered total, and unchanged PostgreSQL values.
 
 ### Days 6–7 — Buffer, optional work, and handoff
 
@@ -67,7 +71,7 @@ Use a disposable collection. Start empty. Create `学习 · xuéxí · to study`
 | A3 | Load all three cards. Expand details for 学习 and inspect 水. | Count is 3, 绿 appears first, and the sentence and translation appear only where populated. |
 | A4 | Edit 学习, cancel, then save an edit that clears the example. Try updating an ID that no longer exists. | Cancel preserves values. Save changes the same row without changing its position or count. A missing target shows a not-found message, not a new card. |
 | A5 | Request deletion, cancel, then confirm. Remove all remaining cards. | Cancel preserves the card. Confirmation removes only the named card. The final deletion restores the empty state. |
-| A6 | Save, edit, and delete different cards. Restart the application without resetting MySQL. | Reload shows the exact expected set of cards and values, including tone marks and the saved edit. The deleted card stays absent. |
+| A6 | With disposable data, save, edit, and delete different cards. Stop the API and reload the collection. Stop Vite, run `docker compose down` without volume removal, then `docker compose up -d --wait postgres`. Restart the native API and Vite. | During the API outage, React shows a load error, not an empty collection. After container recreation with the same `postgres_data` volume, the saved edit and tone marks remain intact. The deleted card stays absent. |
 | A7 | Open Study, reveal, hide, reveal again, then move forward and back. | Only Hanzi is initially available, including to a screen reader. Each move resets to the front and updates position. Flip and navigation make no database writes. |
 | A8 | Study with zero, one, and three cards. Try moving beyond both ends. | Zero offers creation. One can flip but cannot move. Three starts at “1 of 3” and stops at “3 of 3”. Exit and reentry start a fresh session. |
 | A9 | Search `学`, `xuexi`, `STUDY`, `%`, and a nonexistent word. Clear the search. Open Study from a filtered list. | The first three find 学习. `%` is literal. No results offers Clear search. Clearing restores all three. Study always includes all three. |
@@ -77,7 +81,9 @@ Use a disposable collection. Start empty. Create `学习 · xuéxí · to study`
 ## Definition of done
 
 - [ ] All six Must stories pass A1–A8. Each additional story shipped passes its own check. Record any deferred stories explicitly.
-- [ ] Automated tests cover validation, write behavior, missing IDs, MVC redirects, CSRF protection, and MySQL persistence. Run the Maven verification build against an isolated test environment.
+- [ ] JUnit and MockMvc cover the JSON contract, validation, missing IDs, successful writes, and CSRF rejection. Run `./mvnw verify` in `backend/` and confirm that integration tests use only the isolated local PostgreSQL database `flingocard_test`.
+- [ ] Vitest and React Testing Library cover form errors, loading and empty states, duplicate-submit prevention, and study navigation. Run `npm test` and `npm run build` in `frontend/`.
+- [ ] Exercise the real React → Spring Boot → PostgreSQL path with disposable data. Verify the core flow works without internet access after setup.
 - [ ] Verify creation, edit, deletion, and study at 320 px and a desktop width, with keyboard-only navigation and 200% zoom. Check long Chinese text and Pinyin tone marks for clipping.
 - [ ] Confirm learner input displays as plain text, secrets are not committed, and the local server is not publicly exposed.
 - [ ] Another developer can follow the setup instructions to run the application, execute tests, and repeat the demonstration below.

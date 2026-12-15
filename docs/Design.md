@@ -4,6 +4,19 @@
 
 [Requirements and field limits](PRD.md) · [Routes and data](Architecture.md) · [Acceptance checks](Sprint.md) · [Contributor guide](Agents.md)
 
+## React screens and navigation
+
+React + Vite and the Spring Boot REST API run natively. Docker Compose runs only local PostgreSQL. React calls the API through one client and never connects directly to the container. The addresses below are browser routes, not API endpoints.
+
+| Browser route | Screen | Source of displayed data |
+| --- | --- | --- |
+| `/` or `/flashcards` | My flashcards | The collection response supplies cards and the total count. `/` opens `/flashcards`. |
+| `/flashcards/new` | New flashcard | A blank draft held in React until saved or discarded. |
+| `/flashcards/:id/edit` | Edit flashcard | Fetch the saved card by ID, then edit a copy. A direct link must work after refresh. |
+| `/study` | Study | Fetch the entire collection without a search filter. Keep the session in memory. |
+
+Use the same form component for both editor routes. Keep success messages separate from the next list request: if a save succeeds but reloading the collection fails, tell the learner the card was saved and offer to reload the list, not resubmit the card.
+
 ## 1. My flashcards
 
 The collection is the home screen. Put the name of the collection, its count, and the two available actions above the vocabulary. Do not add a welcome page or dashboard.
@@ -33,13 +46,14 @@ Edit    Delete        Edit    Delete        Edit    Delete
 
 | State | What the learner sees | Next step |
 | --- | --- | --- |
+| Waiting for the collection | “Loading flashcards…” | Wait for the latest request. Do not show a zero count or empty state yet. |
 | First visit or last card deleted | “No flashcards yet. Add a word you want to remember.” | **New flashcard**. Omit search and study controls. |
 | No results | “No matches for ‘train’.” The total remains visible. | **Clear search** or change the query. |
 | Delete requested | “Delete 学习?” followed by “xuéxí · to study” and “This can't be undone.” | **Cancel** or **Delete flashcard**. Put focus on Cancel. Escape cancels. |
 | Card no longer exists | “This card is no longer in your collection.” | **Back to my flashcards**. |
-| Collection unavailable | “We couldn't load your flashcards.” | **Try again**. Do not display an empty collection as a substitute. |
+| API or database unavailable | “We couldn't load your flashcards.” | **Try again** repeats the read. Never show an empty collection, container details, or instructions to reset storage. |
 
-Keep the delete confirmation scoped to the selected card. On cancel, return focus to its Delete button. After confirmation, announce the removal and the new count. Never rely on a red icon alone to convey deletion.
+Keep the delete confirmation scoped to the selected card. On cancel, return focus to its Delete button. While the request is pending, prevent a second submission. Only announce removal after the API confirms deletion. Refresh the collection to get the new count. If the outcome is unknown, offer to reload before trying again. Never rely on a red icon alone to convey deletion.
 
 ## 2. New and Edit flashcard
 
@@ -77,10 +91,12 @@ The sketch shows a filled draft. A new form starts blank. Stack labels above inp
 | Mode or event | Behavior |
 | --- | --- |
 | Create | Title **New flashcard**. Submit **Save flashcard**. Success: “Flashcard added.” |
-| Edit | Title **Edit flashcard**. Prefill all six fields. Submit **Save changes**. Success: “Changes saved.” |
+| Edit | Title **Edit flashcard**. Show “Loading flashcard…” until the record arrives. Prefill all six fields. Submit **Save changes**. Success: “Changes saved.” A missing card never opens a blank create form. |
 | Cancel or Back | Return to the collection without saving the draft. |
-| Invalid input | Keep every entered value. Put a specific message by the problem field, such as “Enter the Pinyin for this word.” Move focus to the first error and associate it with the input. |
-| Save fails | Keep the draft on the page. Say “We couldn't save this card. Try again.” Never show a success message for a failed write. |
+| Saving | Show “Saving…” and prevent duplicate submissions. Return to the collection only after the server confirms the write. |
+| Invalid input | Keep every entered value. Map the API's `fieldErrors` to inputs. Put a specific message by the problem field, such as “Enter the Pinyin for this word.” Move focus to the first error and associate it with the input. |
+| Save rejected | Keep the draft on the page. Say “We couldn't save this card. Try again.” Never show a success message for a failed write. |
+| Connection lost during save | Keep the draft visible. Say “We couldn't confirm the save. Check your collection before trying again.” Do not automatically repeat the request. |
 
 ## 3. Study
 
@@ -111,7 +127,7 @@ The sketch compares the two faces. **Display only one face at a time.** Make the
 
 | Action or state | Result |
 | --- | --- |
-| Open Study | Start on the front of the newest saved card. Show the position as text. Any progress indicator describes position, not learning or accuracy. |
+| Open Study | Show “Loading flashcards…” while requesting the unfiltered list. On failure offer **Try again**, not **New flashcard**. On success with cards, start on the newest prompt and show its position as text. Position does not measure learning or accuracy. |
 | Show / Hide answer | Toggle only the current card. Keep focus on the toggle. Hide blank optional sections. |
 | Previous / Next | Move one position and hide the answer, even when moving backward. Announce the new position and prompt. Do not wrap at the boundaries. |
 | First, last, or only card | Disable Previous at the start and Next at the end. With one card, both are disabled but flipping still works. |
