@@ -1,6 +1,12 @@
 # FlingoCard — Planning documentation
 
-**Current: [Sprint 2.1 stabilization](Sprint.md).** [Sprint 1](Sprint.md#sprint-1-record) shipped manual CRUD, search, and Study. [Sprint 2](Sprint.md#sprint-2-record) added optional AI draft review and atomic batch saving. Sprint 2.1 now protects explicit saving, validates batch receipts, and classifies complete-response timeouts. See the [project README](../README.md) to run and test the app.
+**Latest shipped: [Sprint 3 — Decks, folders, and categories](Sprint.md#sprint-3-verification).** [Sprint 1](Sprint.md#sprint-1-record) shipped manual CRUD, search, and Study. [Sprint 2](Sprint.md#sprint-2-record) added optional AI draft review and atomic batch saving. [Sprint 2.1](Sprint.md#flingocard--sprint-21-stabilization) hardened explicit batch saving, strict receipts, and complete-response timeouts. Sprint 3 adds one-level folders, single-deck membership, reusable categories, `/organize`, inline card organization, and group-scoped Browse and Study offline. See the [project README](../README.md) to run and test the shipped app.
+
+## Review Sprint 3
+
+1. Start with the [learner stories](PRD.md#sprint-3-stories), [five-day schedule](Sprint.md#sprint-3-schedule), and [demo](Sprint.md#sprint-3-demo).
+2. Review the [organization and scoped Study screens](Design.md#sprint-3-organization-and-scoped-study) and [migration and API contract](Architecture.md#sprint-3-organization-contract).
+3. Use [A31–A40](Sprint.md#sprint-3-acceptance-checks), the [definition of done](Sprint.md#sprint-3-definition-of-done), and the [Sprint 3 verification record](Sprint.md#sprint-3-verification).
 
 ## Review the Sprint 2.1 stabilization
 
@@ -11,15 +17,15 @@
 ## Existing local stack
 
 - **Frontend (`frontend/`):** React, TypeScript, Vite (`127.0.0.1:5173`), `react-router-dom`, and Bootstrap 5 CSS-only (plus local styles). Proxies `/api` requests to the backend during local development.
-- **Backend (`backend/`):** Java 21, Maven wrapper, Spring Boot REST API (`127.0.0.1:8080`), Jakarta Bean Validation, Spring Security (stateless Cookie CSRF), Spring Data JPA/Hibernate, Flyway migrations, and Testcontainers (`postgres:17`).
+- **Backend (`backend/`):** Java 21, Maven wrapper, Spring Boot REST API (`127.0.0.1:8080`), Jakarta Bean Validation, Spring Security (stateless Cookie CSRF), Spring Data JPA/Hibernate, Flyway migrations (`V1`–`V3`), and Testcontainers (`postgres:17`).
 - **Storage:** PostgreSQL 17 in Docker Compose (`127.0.0.1:5432`) hosting only the local development database (`flingocard`).
 
 ## Planning documents
 
 | Document | Focus |
 | --- | --- |
-| [PRD.md](PRD.md) | Learner goals, seven field rules, shipped stories, and [Sprint 2 outcomes](PRD.md#sprint-2-stories). |
-| [Design.md](Design.md) | Screen layouts, [draft review](Design.md#sprint-2-draft-review), accessibility, and [Blue Hour Lemon](Design.md#blue-hour-lemon). |
-| [Architecture.md](Architecture.md) | Current API and storage, including the [generation and batch contracts](Architecture.md#sprint-2-contract). |
-| [Sprint.md](Sprint.md) | Sprint 2.1 results and acceptance checks, plus Sprint 1 and Sprint 2 verification history. |
-| [Agents.md](Agents.md) | Contributor rules for provider access, test isolation, implementation, and handoff. |
+| [PRD.md](PRD.md) | Learner goals, seven field rules, shipped stories, [Sprint 2 outcomes](PRD.md#sprint-2-stories), and [Sprint 3 stories](PRD.md#sprint-3-stories). |
+| [Design.md](Design.md) | Screen layouts, [draft review](Design.md#sprint-2-draft-review), [organization and scoped Study](Design.md#sprint-3-organization-and-scoped-study), accessibility, and [Blue Hour Lemon](Design.md#blue-hour-lemon). |
+| [Architecture.md](Architecture.md) | Current API and storage, including the [generation and batch contracts](Architecture.md#sprint-2-contract) and [Sprint 3 organization contract](Architecture.md#sprint-3-organization-contract). |
+| [Sprint.md](Sprint.md) | Sprint 3 backlog, checks, and verification record, plus Sprint 2.1, Sprint 2, and Sprint 1 history. |
+| [Agents.md](Agents.md) | Contributor rules for provider access, test isolation, Sprint 3 guardrails, and handoff. |

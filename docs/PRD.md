@@ -1,10 +1,10 @@
 # FlingoCard — Product requirements
 
-**Released:** Sprint 1, Sprint 2, and Sprint 2.1 stabilization · **Audience:** An English-speaking beginner learning Mandarin Chinese
+**Released:** Sprint 1, Sprint 2, Sprint 2.1 stabilization, and Sprint 3 · **Audience:** An English-speaking beginner learning Mandarin Chinese
 
 FlingoCard lets a learner turn words from a lesson into a personal set of flashcards. During Study, they see only the Chinese prompt until they choose to reveal the pronunciation and meaning. Manual entry remains available whether or not the learner uses AI.
 
-[Sprint 2 stories](#sprint-2-stories) · [Screen design](Design.md) · [Architecture](Architecture.md) · [Sprint plan](Sprint.md) · [Contributor guide](Agents.md)
+[Sprint 2 stories](#sprint-2-stories) · [Sprint 3 stories](#sprint-3-stories) · [Screen design](Design.md) · [Architecture](Architecture.md) · [Sprint plan](Sprint.md) · [Contributor guide](Agents.md)
 
 ## What counts as a successful first session?
 
@@ -19,7 +19,20 @@ The MVP is complete when that journey works with one local collection, without a
 | Sprint 1 — shipped | Manual create, read, update, delete (CRUD); persistence; search; Study with reveal, navigation, position, shuffle, and shortcuts. |
 | Sprint 2 — shipped | Optional AI suggestions from a word, topic, or request. Review up to five, edit or exclude drafts, and save the selection together. No automatic saves or edits to existing cards. |
 | Sprint 2.1 — shipped | Stabilization: only a deliberate Save adds a batch, uncertain or malformed save responses are reported as unconfirmed, and stalled provider response bodies report a timeout. Existing fields, routes, provider, and atomic saving are unchanged. |
-| Out of scope | Saved prompts and drafts, automatic duplicate removal, provider switching, multiple decks, accounts, other languages, quizzes, audio, spaced repetition, streaks, and analytics. |
+| Sprint 3 — shipped | Organize saved cards into decks, group decks in folders, label cards with categories, and browse or study one group offline. |
+| Out of scope for Sprint 3 | Nested folders, cards shared across decks, bulk organization, assignment during manual creation or AI review, saved prompts and drafts, automatic duplicate removal, provider switching, accounts, other languages, quizzes, audio, spaced repetition, streaks, and analytics. |
+
+### Sprint 3 stories
+
+| ID | As a learner, I want to… | Observable result |
+| --- | --- | --- |
+| US-15 | Keep my collection when I upgrade. | Existing cards retain their content and order and appear under **Unfiled**. No setup or sample deck is required. |
+| US-16 | Set up and manage groups for my lessons. | I can create, rename, and remove folders, decks, and categories, and move decks between folders or to the top level. Removing a group never removes any cards. |
+| US-17 | File each card and label it by topic. | After saving, I can put the same card in one deck (or leave it Unfiled) and give it several reusable categories. Editing vocabulary does not reset its groups. |
+| US-18 | Find vocabulary in a selected group. | I can browse Unfiled or one folder, deck, or category across refresh and browser history and search within it. Clearing text search does not clear the group. |
+| US-19 | Practice one group without studying the rest. | The group’s Study action uses its complete membership, regardless of text search. **Study all** still uses the entire collection. Each visit starts fresh and records no scores or history. |
+
+Folders contain decks only, with no nesting. A category can label cards in different decks or in Unfiled. Removing a folder moves its decks to the top level; removing a deck unfiles its cards without removing labels; removing a category only removes that label and its assignments. Existing cards and new manual or AI saves start Unfiled without categories. Verify these outcomes with the [Sprint 3 acceptance checks](Sprint.md#sprint-3-acceptance-checks).
 
 ## Local-first release constraints
 

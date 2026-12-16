@@ -316,4 +316,84 @@ describe('API client', () => {
     expect(error).not.toBeInstanceOf(UnconfirmedWriteError);
     expect(fetch).toHaveBeenCalledTimes(1);
   });
+
+  it('reads /api/organization and rejects malformed payloads', async () => {
+    const valid = {
+      folders: [{ id: 1, name: 'HSK 1' }],
+      decks: [{ id: 10, name: 'Lesson 1', folderId: 1 }],
+      categories: [{ id: 20, name: 'Drinks' }],
+      assignments: [{ flashcardId: 5, deckId: 10, categoryIds: [20] }],
+    };
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(json(valid))
+      .mockResolvedValueOnce(json({ folders: [] }));
+    vi.stubGlobal('fetch', fetch);
+    const { getOrganization } = await import('./api');
+    const signal = new AbortController().signal;
+
+    await expect(getOrganization(signal)).resolves.toEqual(valid);
+    expect(fetch.mock.calls[0]).toEqual(['/api/organization', expect.objectContaining({ signal })]);
+    await expect(getOrganization(signal)).rejects.toThrow('Invalid organization response.');
+  });
+
+  it('validates strict receipts for Sprint 3 group writes without replaying uncertain outcomes', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(csrf('org-token'))
+      .mockResolvedValueOnce(json({ id: 1, name: 'HSK 1' }, 201))
+      .mockResolvedValueOnce(json({ id: 2, name: 'Lesson 1', folderId: null }, 200))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(json({ deleted: true }, 200))
+      .mockResolvedValueOnce({ status: 204, ok: true, text: async () => 'unexpected-body' } as unknown as Response)
+      .mockResolvedValueOnce(json({ id: 99, name: 'Mismatch' }, 200))
+      .mockResolvedValueOnce(json({ code: 'NAME_CONFLICT', message: 'Duplicate', fieldErrors: { name: 'Already exists.' } }, 409))
+      .mockResolvedValueOnce(json({ code: 'NOT_FOUND', message: 'Missing', fieldErrors: {} }, 404));
+    vi.stubGlobal('fetch', fetch);
+    const {
+      ApiError,
+      UnconfirmedWriteError,
+      createFolder,
+      deleteDeck,
+      updateCategory,
+      updateDeck,
+    } = await import('./api');
+
+    await expect(createFolder('HSK 1')).resolves.toEqual({ id: 1, name: 'HSK 1' });
+    expect(fetch.mock.calls[1]?.[1]).toEqual(expect.objectContaining({ redirect: 'error', method: 'POST' }));
+    await expect(updateDeck(2, 'Lesson 1', null)).resolves.toEqual({ id: 2, name: 'Lesson 1', folderId: null });
+    await expect(deleteDeck(2)).resolves.toBeUndefined();
+    await expect(deleteDeck(2)).rejects.toBeInstanceOf(UnconfirmedWriteError);
+    await expect(deleteDeck(2)).rejects.toBeInstanceOf(UnconfirmedWriteError);
+    await expect(updateCategory(1, 'Mismatch')).rejects.toBeInstanceOf(UnconfirmedWriteError);
+
+    const conflict = await createFolder('HSK 1').catch((e: unknown) => e);
+    expect(conflict).toBeInstanceOf(ApiError);
+    expect(conflict).toMatchObject({ status: 409, code: 'NAME_CONFLICT', fieldErrors: { name: 'Already exists.' } });
+
+    const missing = await updateDeck(999, 'Lesson 1', null).catch((e: unknown) => e);
+    expect(missing).toBeInstanceOf(ApiError);
+    expect(missing).toMatchObject({ status: 404, code: 'NOT_FOUND' });
+    expect(fetch).toHaveBeenCalledTimes(9);
+  });
+
+  it('validates PUT /api/flashcards/{id}/organization receipts and handles unconfirmed outcomes', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(csrf('assign-token'))
+      .mockResolvedValueOnce(json({ flashcardId: 5, deckId: 10, categoryIds: [20, 21] }, 200))
+      .mockResolvedValueOnce(json({ flashcardId: 6, deckId: 10, categoryIds: [20] }, 200))
+      .mockResolvedValueOnce(json({ flashcardId: 5, deckId: 10, categoryIds: [20, 20] }, 200))
+      .mockResolvedValueOnce(json({ code: 'NOT_FOUND', message: 'Missing', fieldErrors: {} }, 404));
+    vi.stubGlobal('fetch', fetch);
+    const { ApiError, UnconfirmedWriteError, updateFlashcardOrganization } = await import('./api');
+
+    await expect(updateFlashcardOrganization(5, { deckId: 10, categoryIds: [21, 20] }))
+      .resolves.toEqual({ flashcardId: 5, deckId: 10, categoryIds: [20, 21] });
+    expect(fetch.mock.calls[1]?.[1]).toEqual(expect.objectContaining({ method: 'PUT', redirect: 'error' }));
+    await expect(updateFlashcardOrganization(5, { deckId: 10, categoryIds: [20] }))
+      .rejects.toBeInstanceOf(UnconfirmedWriteError);
+    await expect(updateFlashcardOrganization(5, { deckId: 10, categoryIds: [20] }))
+      .rejects.toBeInstanceOf(UnconfirmedWriteError);
+    await expect(updateFlashcardOrganization(5, { deckId: 999, categoryIds: [] }))
+      .rejects.toBeInstanceOf(ApiError);
+    expect(fetch).toHaveBeenCalledTimes(5);
+  });
 });

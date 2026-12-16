@@ -198,11 +198,17 @@ class BatchFlashcardPostgresIT {
     }
 
     @Test
-    void databaseSchemaHasOnlyFlashcardsAndFlywayTables() {
+    void databaseSchemaHasOnlyExpectedApplicationAndFlywayTables() {
         List<String> tables = jdbc.queryForList(
                 "select tablename from pg_tables where schemaname = 'public' order by tablename",
                 String.class);
-        assertThat(tables).containsExactlyInAnyOrder("flashcards", "flyway_schema_history");
+        assertThat(tables).containsExactly(
+                "categories",
+                "decks",
+                "flashcard_categories",
+                "flashcards",
+                "flyway_schema_history",
+                "folders");
     }
 
     private Connection migratorConnection() throws SQLException {

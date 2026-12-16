@@ -46,6 +46,9 @@ public class Flashcard {
     @Column(nullable = false)
     private Instant updatedAt;
 
+    @Column(name = "deck_id", insertable = false, updatable = false)
+    private Long deckId;
+
     protected Flashcard() {
         // JPA
     }
