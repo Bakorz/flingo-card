@@ -1,6 +1,6 @@
 # FlingoCard — Application architecture
 
-**Decision:** Option C with Docker Compose for PostgreSQL only. **Status:** Architecture selected; implementation has not started.
+**Current:** Native React and Spring Boot, Docker Compose for PostgreSQL only. Sprint 1 provides create, browse, search, edit, delete, and read-only Study. Sprint 2 adds the [AI draft and transactional batch contract](#sprint-2-contract); Sprint 2.1 stabilizes explicit save activation, batch receipt validation, and provider timeouts without changing the routes or schema.
 
 [Product requirements](PRD.md) · [Screen behavior](Design.md) · [Implementation sequence](Sprint.md) · [Working agreements](Agents.md)
 
@@ -31,14 +31,14 @@ Backend integration tests (./mvnw verify)
 | --- | --- |
 | Frontend | React, TypeScript, Vite, `react-router-dom`, npm, Bootstrap 5 CSS-only (imported via npm for offline use; no Bootstrap JS), and local styles. React owns navigation, forms, feedback, and in-memory study state. |
 | Backend | Java 21, Maven wrapper, Spring Boot Web (REST controllers), Jakarta Bean Validation, Spring Security (stateless Cookie CSRF), Flyway, and embedded Tomcat. |
-| Persistence | Spring Data JPA, Hibernate (`ddl-auto=validate`, `open-in-view=false`), Flyway migrations (`V1__initial_schema.sql`), PostgreSQL JDBC driver, and the Spring Boot-managed connection pool. Services own transactions. |
+| Persistence | Spring Data JPA, Hibernate (`ddl-auto=validate`, `open-in-view=false`), Flyway migrations (`V1__initial_schema.sql`, `V2__add_example_sentence_pinyin.sql`), PostgreSQL JDBC driver, and the Spring Boot-managed connection pool. Services own transactions. |
 | Verification | Vitest and React Testing Library for the UI; JUnit, MockMvc, and Testcontainers (`postgres:17`) for Java, HTTP, Flyway, and PostgreSQL integration tests. |
 
 The browser uses relative `/api` URLs. In Sprint 1 local development, Vite runs on `127.0.0.1:5173` and proxies `/api` requests to Spring Boot on `127.0.0.1:8080` without stripping `/api`. Running `npm run build` and building the backend executable JAR serve as build-verification checks; bundling and serving `frontend/dist` from the Spring Boot JAR (with a non-`/api` SPA fallback route) is deferred beyond Sprint 1. Keep the browser on one origin, bind both servers to `127.0.0.1`, do not enable wildcard CORS, and handle browser routes in React. No public deployment is in scope.
 
-## Planned project layout
+## Project layout
 
-Keep the planning documents under `docs/` (`README.md`, `PRD.md`, `Design.md`, `Architecture.md`, `Sprint.md`, `Agents.md`). Add a root `README.md` and application directories when implementation begins.
+The [root README](../README.md) covers startup and tests. Keep the project documents under `docs/`. The layout includes the Sprint 2 AI provider services, batch endpoint, review page, and their tests; no table or migration stores drafts or prompts.
 
 ```text
 FlingoCard/
@@ -64,7 +64,7 @@ FlingoCard/
       config/                         local web, security (Cookie CSRF), and error configuration
     src/main/resources/
       application.properties
-      db/migration/V1__initial_schema.sql  Flyway PostgreSQL schema
+      db/migration/                    Flyway V1 schema and V2 example sentence Pinyin
     src/test/                         unit, MockMvc, and Testcontainers integration tests
   docker-compose.yml                  one service: postgres (dev only)
   .env.example                        placeholders for local database settings
@@ -79,7 +79,7 @@ FlingoCard/
 | --- | --- | --- |
 | `/` | Open the collection. | Navigate to `/flashcards` in the client. |
 | `/flashcards` | Browse, expand details, search (`/flashcards?q=...`), and confirm deletion inline. | Fetch the list, optionally with `q`. Active search syncs with the URL `?q=` query parameter. Details use the loaded record. |
-| `/flashcards/new` | Open a blank six-field editor. | POST a new card. |
+| `/flashcards/new` | Open a blank seven-field editor. | POST a new card. |
 | `/flashcards/:id/edit` | Reuse the editor with saved values, including on direct navigation. | GET one card, then PUT the complete edited card. Missing or non-numeric IDs show the not-found message. |
 | `/study` | Load a new, unfiltered session. | GET all cards without `q`. No request per flip, move, or shuffle. |
 
@@ -87,14 +87,14 @@ A successful create, edit, or deletion navigates to `/flashcards` (clearing any 
 
 ## REST contract
 
-Use JSON with camelCase keys. Send `Content-Type: application/json` for request bodies. The API accepts only the six editable fields on card writes. The path identifies the target for updates and deletions.
+Use JSON with camelCase keys. Send `Content-Type: application/json` for request bodies. The API accepts only the seven editable fields on card writes. The path identifies the target for updates and deletions.
 
 | Method and path | Successful response |
 | --- | --- |
 | `GET /api/health` | `200` with `{"status":"ok"}`. This checks the API process, not database readiness. |
 | `GET /api/csrf` | `200` with `{"headerName":"X-XSRF-TOKEN","token":"..."}` and sets the `XSRF-TOKEN` cookie (`SameSite=Lax`). Do not cache this response. |
 | `GET /api/flashcards` | `200` with `{"items":[],"total":0}` for an empty collection, otherwise full card objects in newest-first order. |
-| `GET /api/flashcards?q=xuexi` | `200` with matching `items` and the **unfiltered** `total` if US-07 ships. The result count is `items.length`. |
+| `GET /api/flashcards?q=xuexi` | `200` with matching `items` and the **unfiltered** `total`. The result count is `items.length`. |
 | `GET /api/flashcards/{id}` | `200` with one card. |
 | `POST /api/flashcards` | `201` with the saved card and a `Location` header pointing to `/api/flashcards/{id}`. |
 | `PUT /api/flashcards/{id}` | `200` with the updated card. Clear optional text by sending `null` or blank text. Never insert on a missing ID. |
@@ -108,6 +108,7 @@ Use JSON with camelCase keys. Send `Content-Type: application/json` for request 
   "pronunciation": "xuéxí",
   "meaning": "to study",
   "exampleSentence": "我每天学习中文。",
+  "exampleSentencePinyin": "Wǒ měitiān xuéxí Zhōngwén.",
   "sentenceTranslation": "I study Chinese every day.",
   "notes": null
 }
@@ -117,7 +118,7 @@ A card response contains these fields plus `id`, `languageCode`, `createdAt`, an
 
 ### Validation and errors
 
-1. Define `FlashcardRequest` as a Java `record` whose compact constructor trims surrounding whitespace on all six fields and maps missing or blank optional fields (`exampleSentence`, `sentenceTranslation`, `notes`) to `null` **before** Jakarta Bean Validation (`@NotBlank` on the three required values and `@Size` for the [field limits](PRD.md)) runs. PUT replaces all six editable values.
+1. Define `FlashcardRequest` as a Java `record` whose compact constructor trims surrounding whitespace on all seven fields and maps missing or blank optional fields (`exampleSentence`, `exampleSentencePinyin`, `sentenceTranslation`, `notes`) to `null` **before** Jakarta Bean Validation (`@NotBlank` on the three required values and `@Size` for the [field limits](PRD.md)) runs. PUT replaces all seven editable values.
 2. In React, use server-authoritative validation: set `noValidate` on the `<form>` and **never** set HTML `maxLength` attributes (which silently truncate pasted input) or native HTML5 `required` popups.
 3. In a transactional service method, load the existing entity for PUT or DELETE. Apply changes only to that record. Commit before returning success, and roll back failed writes.
 4. Standardize one uniform `ApiError` JSON shape across all `@RestControllerAdvice` and Spring Security error handlers: `{ "code": "...", "message": "...", "fieldErrors": {} }`, where `fieldErrors` is always present (`{}` when empty). Never include SQL, credentials, or stack traces.
@@ -149,7 +150,7 @@ Have the client call `GET /api/csrf` (non-cached, which materializes the deferre
 
 ## Local PostgreSQL with Docker Compose
 
-Use Docker with Compose v2. A native PostgreSQL installation is not required. The planned Compose service `postgres` uses the official `postgres:17` image, publishes `127.0.0.1:5432:5432`, and mounts the named volume `postgres_data` at `/var/lib/postgresql/data` for the local development database `flingocard`. Add a `pg_isready` health check so the host can wait for PostgreSQL before starting Spring Boot.
+Use Docker with Compose v2. A native PostgreSQL installation is not required. The Compose service `postgres` uses the official `postgres:17` image, publishes `127.0.0.1:5432:5432`, and mounts the named volume `postgres_data` at `/var/lib/postgresql/data` for the local development database `flingocard`. Its `pg_isready` health check lets the host wait for PostgreSQL before starting Spring Boot.
 
 ### First run and daily use
 
@@ -183,6 +184,7 @@ The host API connects through `127.0.0.1`, not the Compose service name. If host
 | `pronunciation` | `VARCHAR(255)` | Required Pinyin. Preserve tone marks. |
 | `meaning` | `VARCHAR(255)` | Required English meaning. |
 | `example_sentence` | `TEXT` | Nullable, 1,000-character request limit. |
+| `example_sentence_pinyin` | `TEXT` | Nullable, 2,000-character request limit. Added by [Flyway V2](../backend/src/main/resources/db/migration/V2__add_example_sentence_pinyin.sql); existing rows keep `NULL`. |
 | `sentence_translation` | `TEXT` | Nullable, 1,000-character request limit. |
 | `notes` | `TEXT` | Nullable, 2,000-character request limit. |
 | `language_code` | `VARCHAR(15)` | Required. The server sets `zh-Hans` on creation. |
@@ -194,8 +196,69 @@ The host API connects through `127.0.0.1`, not the Compose service name. If host
 - **Order:** The repository reads `created_at DESC, id DESC`. An edit does not move a card. One small personal collection fits in memory; defer pagination until there is evidence it is needed.
 - **Search (US-07):** Trim `q` and sync active search in the browser URL (`/flashcards?q=...`; clearing search or completing a create, edit, or delete navigates to `/flashcards`). An absent or blank query returns everything. For a nonblank query, the Java service filters the ordered list using literal substring matching on `term`, `pronunciation`, and `meaning` separately. For comparison only, lowercase both sides with `Locale.ROOT`, normalize to Unicode NFD, and remove combining marks. Keep internal spaces and treat `%` and `_` literally. Return the original text and the pre-filter count.
 - **Why not just `ILIKE`?** Case-insensitive matching alone does not remove tone marks. The comparison above finds `xuéxí` with `xuexi` without a PostgreSQL extension. It also folds `ü` to `u` (`lu` finds `lǜ`) for search only; `v` → `ü` substitution (`lv`) is outside Sprint 1. Test both the match and the unchanged stored value `lǜ`.
-- **Study:** React keeps a snapshot of all saved cards, the current index, and the visible face in memory. Start on the first front, hide the answer on every move, and stop at either end. Shuffle a copy if enabled. Empty lists have no active index. A new session fetches the latest cards and discards previous progress.
+- **Study:** React keeps a snapshot of all saved cards, the current index, and the visible face in memory. Start on the first front, hide the answer on every move, and stop at either end. Shuffle a copy when there are at least two cards. Empty lists have no active index. A new session fetches the latest cards and discards previous progress.
 
-## Sprint 2 extension point
+## Sprint 2 contract
 
-Later, `POST /api/ai/generate` can return **unsaved drafts** matching the six editable fields. The Java backend will own provider calls and secrets. React will let learners review, edit, and select drafts before using the usual validated save path. Do not add a generator endpoint, SDK, provider credentials, or an AI button in Sprint 1.
+**Implemented in Sprint 2 and stabilized in Sprint 2.1.** The learner reviews up to five drafts. Generation and saving are independent operations: the generator cannot write cards, and the save service never calls a model. [Day 1](Sprint.md#day-1-decisions) locks in DeepSeek (`deepseek-flash` via Spring `RestClient`), inline disclosure, limits, and strict whole-reply validation. Sprint 2.1 keeps that contract and makes save receipts and provider deadlines explicit.
+
+```text
+/flashcards/generate in React
+  1. Ask      → POST /api/ai/generate       → Java generator → approved provider
+              ← 1–5 unsaved drafts          ← parse and validate; no repository
+  2. Review   → edit / select / discard in memory; no request
+  3. Approve  → POST /api/flashcards/batch  → FlashcardService → one PostgreSQL transaction
+              ← 201 + created cards         → reload /flashcards without a filter
+```
+
+### Endpoints
+
+| Method and path | Request | Success |
+| --- | --- | --- |
+| `GET /api/ai/status` | No body. Read local configuration only; no provider probe. | `200` with `{"enabled":false}` when off or unconfigured. When enabled, include `enabled: true`, `provider: "DeepSeek"`, the approved `notice`, and `maxPromptLength: 500`. This is configuration, not a guarantee of availability. |
+| `POST /api/ai/generate` | `{"prompt":"Give me five beginner words for ordering lunch."}` | `200` with `{"drafts":[…]}`. Return 1–5 drafts, never a saved record. |
+| `POST /api/flashcards/batch` | `{"items":[…]}` containing only the 1–5 selected and edited card requests, in review order. | `201` with `{"items":[…]}` containing the new card responses in request order, after commit. No provider dependency. |
+
+Both POSTs require JSON and the [existing Cookie CSRF exchange](#local-request-protection), even though generation makes no database write. Return `Cache-Control: no-store` on both `GET /api/ai/status` and `POST /api/ai/generate` responses. Keep single-card APIs unchanged. Neither endpoint is an instruction to run a provider from the browser.
+
+### Generation boundary
+
+1. Default to disabled via `FLINGOCARD_AI_ENABLED` (default `false`) and `DEEPSEEK_API_KEY` (backend environment only, empty in `.env.example`, never `VITE_*`). Missing or blank credentials must never break startup and keep generation safely disabled (`enabled: false` on status, `503 AI_UNAVAILABLE` on generate). Connect to DeepSeek (`https://api.deepseek.com/chat/completions`, model `deepseek-flash`) through Spring Boot's built-in `RestClient` with no third-party SDK; keep base URL and model defaults in `application.properties` (overridable only in backend test properties, never accepted as client-supplied settings or system instructions).
+2. Trim `prompt` and enforce a **500-character** limit (`400 VALIDATION_ERROR` with `fieldErrors.prompt` before calling the provider and without consuming rate-limit quota). Enforce **1 concurrent** generation at a time (overlapping calls fail fast with `429 AI_RATE_LIMITED`), **5 requests per rolling 60 seconds** in memory (counted only for valid provider-bound requests), a **30-second** response deadline (a `10s` connect timeout and one `30s` budget covering headers and the complete body), `max_tokens: 2000`, `thinking: {"type": "disabled"}`, and `response_format: {"type": "json_object"}`. Rely on DeepSeek's prepaid account balance as the hard spending ceiling alongside these local caps. One deliberate action makes at most one provider request; disable transport retries.
+3. Pass only the submitted text and fixed instructions for beginner Simplified Chinese, tone-marked Pinyin, English meanings, optional examples, and the expected `{"drafts":[...]}` JSON shape. Never attach saved cards, search terms, history, or review edits. No tools or database access in the generator. Do not hold a database transaction open during inference.
+4. Treat output as untrusted data. Parse `{"drafts":[...]}` strictly using only the [seven editable fields](#example-card-request), never IDs, timestamps, or instructions. Accept **1–5 complete, valid drafts**, even if fewer than requested (optional fields may be omitted, `null`, or blank, normalizing to `null`). Reject the entire reply with `502 AI_INVALID_RESPONSE` on invalid JSON, wrong types, unsupported/extra fields (top-level or per-draft), 0 or >5 drafts, any `null` draft, missing required values, a field-limit violation, or a truncated (`finish_reason=length`) / refusal completion. Apply the same normalization and constraints as `FlashcardRequest`; never silently truncate, slice, or repair text.
+5. Return only normalized drafts, not the raw provider envelope. Keep credentials, prompts, drafts, and provider bodies out of logs and error details. Render plain text only. Activate the deterministic fake provider exclusively via Spring profile `fake-ai` (`SPRING_PROFILES_ACTIVE=fake-ai` / `@Profile("fake-ai")`) to cover success and failures without an external service or key.
+
+### Review state and batch validation
+
+React keeps the prompt and drafts only for the lifetime of `/flashcards/generate`, never in URLs, navigation state, or persistent browser storage. Map nullable optional values to empty strings in `FlashcardDraft`. Give each draft a stable UI-only key independent of its text and selection. Extract the existing editor's field controls rather than nesting forms. Use a named review region and keep draft fields outside the native Save form, so Enter in an editor cannot implicitly submit; only the submit button triggers saving. Use the central `src/services/api.ts` client for both POSTs, reserving `UnconfirmedWriteError` strictly for database writes (`POST /api/flashcards`, `PUT`, `DELETE`, `POST /api/flashcards/batch`): network or proxy drops on `POST /api/ai/generate` throw a generation failure and never tell the learner to check the collection.
+
+For example, if the learner excludes draft 2, the batch request for drafts 1 and 3 could be:
+
+```json
+{
+  "items": [
+    { "term": "菜单", "pronunciation": "càidān", "meaning": "menu" },
+    { "term": "米饭", "pronunciation": "mǐfàn", "meaning": "cooked rice" }
+  ]
+}
+```
+
+- Take a snapshot of the selected keys at submission. Send only the matching card fields. Validate the list size, reject null entries, and cascade `@Valid` to every `FlashcardRequest` **before inserting**. Use the existing `ApiError` map with `items` for a list-size error or zero-based paths such as `items[1].pronunciation` for fields. Map that index back through the snapshot to draft 3, not the unchecked draft 2. Do not widen the manual form's field keys indiscriminately.
+- Create all selected cards in one `@Transactional` service method. Reuse single-card mapping and server-owned language, IDs and timestamps. Roll back on any insert or commit failure. Do not call the single-card HTTP endpoint repeatedly, deduplicate by Hanzi, or update existing rows. Sprint 2.1 adds no table or migration.
+- Treat a save as confirmed only for `201` with `{"items":[...]}` containing exactly one valid created card per submitted item, in request order, with distinct server IDs. Require safe positive integer IDs and the normal card shape. A `400 VALIDATION_ERROR`/`INVALID_REQUEST`, `403 CSRF_INVALID`, or documented backend rejection (`500 INTERNAL_ERROR` or `503 DATABASE_UNAVAILABLE` with the uniform error shape) is a confirmed refusal. Do not infer success from the submitted count; any lost connection, unexpected status, or unreadable/malformed, empty, wrong-count, or duplicate-ID receipt is **unconfirmed**.
+- On confirmed success, clear review state and refetch the unfiltered collection in its normal newest-first order. On unconfirmed writes, preserve the review and edits, say the save could not be confirmed, and offer **Check collection** in a new tab without replaying the POST. Atomicity prevents partial writes, **not** duplicates from replaying a committed request. Never automatically retry either POST, including after `403`. A batch-only redirect error prevents a proxy redirect from turning the POST into a different endpoint.
+
+### Error mapping
+
+Retain `{ code, message, fieldErrors }` for every failure. Only validation errors carry field details. The existing `400 INVALID_REQUEST`, `403 CSRF_INVALID`, `503 DATABASE_UNAVAILABLE`, and `500 INTERNAL_ERROR` still apply where relevant.
+
+| HTTP and code | Condition | Recovery |
+| --- | --- | --- |
+| `400 VALIDATION_ERROR` | Invalid `prompt` (>500 chars or blank), `items`, or indexed card fields | Correct input without losing edits. |
+| `429 AI_RATE_LIMITED` | Overlapping in-flight generation, local 5-per-minute rolling limit reached, or DeepSeek `429` throttle | Wait before trying manually. |
+| `502 AI_INVALID_RESPONSE` | Refusal, truncated completion (`finish_reason=length`), invalid JSON, extra fields, 0 or >5 drafts, `null` draft, missing required fields, or field-limit violation | Revise the request or create a card manually. |
+| `503 AI_UNAVAILABLE` | Disabled/unconfigured, blank key, DeepSeek `401`/`402` (empty prepaid balance)/`403`/`5xx`, or provider unreachable (safe generic message, never leaking key/balance details) | Offer manual entry. Do not label it a database outage. |
+| `504 AI_TIMEOUT` | Provider exceeded the 30-second deadline, whether headers were delayed or the body stalled after its first byte | Keep the prompt. No automatic retry. |
+
+Verify the boundaries with the [Sprint 2 checks](Sprint.md#sprint-2-acceptance-checks) and [Sprint 2.1 checks](Sprint.md#stabilization-acceptance-checks): capture outbound data with the fake, test rollback and true post-commit response loss against disposable PostgreSQL, and use loopback HTTP fixtures for provider timeout checks. The one approved live `A22` smoke test was completed in Sprint 2 and its approval is consumed; do not repeat it or include it in automated suites without new explicit owner authorization.

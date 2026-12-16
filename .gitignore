@@ -1,0 +1,20 @@
+# Local credentials and tool installations
+.env
+.env.*
+!.env.example
+.local/
+
+# Build output and dependencies
+/backend/target/
+/frontend/node_modules/
+/frontend/dist/
+/frontend/coverage/
+*.tsbuildinfo
+
+# Editor and OS files
+.idea/
+.vscode/
+.DS_Store
+*.iml
+.impeccable/review/
+*.log

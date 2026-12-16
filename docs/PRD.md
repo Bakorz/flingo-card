@@ -1,10 +1,10 @@
 # FlingoCard — Product requirements
 
-**Release:** Sprint 1 · **Status:** Planned · **Audience:** An English-speaking beginner learning Mandarin Chinese
+**Released:** Sprint 1, Sprint 2, and Sprint 2.1 stabilization · **Audience:** An English-speaking beginner learning Mandarin Chinese
 
-FlingoCard lets a learner turn words from a lesson into a personal set of flashcards. The learner writes the cards, sees only the Chinese prompt during study, and chooses when to reveal the pronunciation and meaning.
+FlingoCard lets a learner turn words from a lesson into a personal set of flashcards. During Study, they see only the Chinese prompt until they choose to reveal the pronunciation and meaning. Manual entry remains available whether or not the learner uses AI.
 
-[Screen design](Design.md) · [Architecture](Architecture.md) · [Sprint plan](Sprint.md) · [Contributor guide](Agents.md)
+[Sprint 2 stories](#sprint-2-stories) · [Screen design](Design.md) · [Architecture](Architecture.md) · [Sprint plan](Sprint.md) · [Contributor guide](Agents.md)
 
 ## What counts as a successful first session?
 
@@ -14,17 +14,17 @@ The MVP is complete when that journey works with one local collection, without a
 
 ## Release boundary
 
-| Priority | Scope |
+| Release | Scope |
 | --- | --- |
-| Must ship | Manual create, read, update, delete (CRUD); persistent storage; reveal and hide an answer; previous/next navigation with position. |
-| Should ship | Search the collection by Hanzi, Pinyin, or English meaning. |
-| Could ship | Shuffle the study order and add keyboard shortcuts beyond standard keyboard operation. |
-| Later | AI-generated drafts in Sprint 2. Multiple decks, accounts, other languages, quizzes, audio, spaced repetition, streaks, and analytics are outside Sprint 1. |
+| Sprint 1 — shipped | Manual create, read, update, delete (CRUD); persistence; search; Study with reveal, navigation, position, shuffle, and shortcuts. |
+| Sprint 2 — shipped | Optional AI suggestions from a word, topic, or request. Review up to five, edit or exclude drafts, and save the selection together. No automatic saves or edits to existing cards. |
+| Sprint 2.1 — shipped | Stabilization: only a deliberate Save adds a batch, uncertain or malformed save responses are reported as unconfirmed, and stalled provider response bodies report a timeout. Existing fields, routes, provider, and atomic saving are unchanged. |
+| Out of scope | Saved prompts and drafts, automatic duplicate removal, provider switching, multiple decks, accounts, other languages, quizzes, audio, spaced repetition, streaks, and analytics. |
 
 ## Local-first release constraints
 
 - **Selected architecture:** React + TypeScript with Vite and the Java 21 Spring Boot REST API run natively on the learner's computer. Only local PostgreSQL runs in Docker Compose. Spring Data JPA, Hibernate, and Flyway connect the API to that local database. See [Architecture](Architecture.md) for the API and setup contract.
-- Sprint 1 serves one person on their own computer. The collection lives in PostgreSQL, not in browser storage. After initial dependency and container-image setup, manual CRUD and study must work without internet access, a hosted database, or a cloud account.
+- FlingoCard serves one person on their own computer. The collection lives in PostgreSQL, not in browser storage. After initial dependency and container-image setup, manual CRUD, search, and Study must work without internet access, a hosted database, a model, or a cloud account. Only explicit draft generation may require an external provider.
 - There is no sign-in or separation between learners. Keep the frontend, API, and database accessible only on the local machine. Do not publish this version as a shared service.
 
 ## What a learner enters
@@ -35,15 +35,16 @@ The MVP is complete when that journey works with one local collection, without a
 | Pinyin | Yes | xuéxí | 255 |
 | English meaning | Yes | to study | 255 |
 | Example sentence | No | 我每天学习中文。 | 1,000 |
+| Example sentence Pinyin | No | Wǒ měitiān xuéxí Zhōngwén. | 2,000 |
 | Sentence translation | No | I study Chinese every day. | 1,000 |
 | Notes | No | Also means “to learn.” | 2,000 |
 
 - Trim surrounding whitespace. Reject blank required fields and overlong values without discarding the draft. Never silently truncate input.
-- Preserve the learner's characters, tone marks, capitalization, and punctuation. Do not guess tones, translate, or check linguistic accuracy. The learner can type or paste Pinyin.
+- Preserve the learner's characters, tone marks, capitalization, and punctuation. Manual entry never guesses tones, generates Pinyin, translates, or corrects pasted text. In Sprint 2, only an explicit generation request may suggest these values. Validation checks structure and length, not linguistic accuracy.
 - Each optional field stands alone. Omit empty sections when displaying a card. Accept repeated Hanzi because the learner may want separate cards for different meanings.
-- Use Simplified Chinese (`zh-Hans`) as the collection default. There is no language selector in Sprint 1.
+- Use Simplified Chinese (`zh-Hans`) as the collection default. There is no language selector in Sprint 1 or Sprint 2.
 
-## User stories and acceptance criteria
+## Sprint 1 stories
 
 | ID | As a learner, I want to… | Observable result |
 | --- | --- | --- |
@@ -68,12 +69,26 @@ Search is a literal substring match, ignoring case and accents (so `xuexi` finds
 - Saved values and edits survive restarting the frontend and API and recreating the PostgreSQL container with its named volume intact. Deleted cards do not return.
 - The entire core flow works with a keyboard and at narrow phone widths. A hidden answer is also hidden from assistive technology.
 - A failed load never looks like an empty collection. An unconfirmed save keeps the draft visible and is not automatically repeated. A missing card cannot be silently recreated by an edit.
-- Verify these outcomes with the [Sprint 1 acceptance checks](Sprint.md). No analytics or tracking are needed.
+- Verify these outcomes with the [Sprint 1 acceptance checks](Sprint.md#acceptance-matrix) and [Sprint 2 acceptance checks](Sprint.md#sprint-2-acceptance-checks). No analytics or tracking are needed.
 
-## Sprint 2 — Generate drafts from scratch
+## Sprint 2 stories
 
-The learner can supply a word, a topic, or a natural-language request such as “Give me five beginner words for ordering lunch.” The proposed flow is **generate → review → edit or deselect → save selected cards**. For example, a topic could produce `菜单 · càidān · menu` and `米饭 · mǐfàn · cooked rice`.
+**Shipped in Sprint 2.** A learner asks, “Give me five beginner words for ordering lunch.” They receive three drafts, correct the translation for `米饭 · mǐfàn`, exclude `茶 · chá` because they know it, and save `菜单 · càidān` and `米饭`. The collection grows by exactly two. Neither the prompt nor the excluded draft becomes part of the collection.
 
-Generated content may be wrong. Nothing enters the collection until the learner explicitly saves it. Apply the same validation as manual entry. A failed request or discarded draft must leave existing cards untouched. Choose the AI provider, limits, and data-sharing policy before implementing Sprint 2, not during Sprint 1.
+| ID | As a learner, I want to… | Observable result |
+| --- | --- | --- |
+| US-10 | Know where my words go and choose whether to use AI. | Manual entry stays primary. When configured, generation explains who receives the prompt and any cost before I send it. Opening a page sends nothing to a provider. |
+| US-11 | Ask for vocabulary using a word, topic, or free-form request. | I get 1–5 unsaved suggestions with Simplified Hanzi, tone-marked Pinyin and English meaning, plus optional examples, example Pinyin, translations and notes. I see how many drafts actually arrived. |
+| US-12 | Check suggestions before trusting them. | I can edit all seven fields, deselect and reselect without losing edits, or discard the batch. No unsaved draft appears in search or Study. |
+| US-13 | Add only the cards I choose. | One explicit save creates all selected cards or none. An invalid selected field points to its draft and leaves my work intact. Unselected drafts never block the save. |
+| US-14 | Recover without repeated requests or duplicate cards. | I can revise a failed prompt or add a card manually. A rejected save retains edits. If confirmation is lost, I can check the collection before trying again. Neither operation retries automatically. |
+
+### Review and privacy rules
+
+- Generation is optional and off by default. Send only the submitted prompt (up to 500 characters) and fixed generation instructions on explicit submit to the approved provider, **DeepSeek** (`api.deepseek.com`, `deepseek-flash`, servers in China). Never append saved vocabulary, search history, prior requests, or review edits. Keep prompts and drafts in memory only; disclose DeepSeek's Open Platform retention and prepaid billing inline before use.
+- Show a reminder to check AI suggestions. The learner can correct errors or omit optional fields. A valid batch starts selected, but **only the explicit Save button** approves it. Pressing Enter in a draft editor never saves, including while a Chinese input method is composing text. Discarding or leaving/refreshing clears the unsaved draft session immediately; display an inline reminder that leaving or refreshing clears unsaved drafts.
+- Apply the [manual field rules](#what-a-learner-enters) to every selected card. Accept repeated terms; never overwrite a saved card. A successful save requires a valid `201` receipt with one newly created card per submission and distinct server IDs, clears the search, reports the count added, and makes the new cards available to normal edit, delete, search, and Study flows.
+- A documented validation, CSRF, or rollback error confirms that no cards were added and keeps every edit. A lost connection, unexpected status, or malformed/empty/wrong-count/duplicate-ID receipt is **unconfirmed**, never success or a claim that nothing was saved: keep the review and offer **Check collection** in a new tab without replaying the write. Refresh CSRF only on the next deliberate attempt.
+- The [Day 1 decisions](Sprint.md#day-1-decisions) lock in DeepSeek (`deepseek-flash`), the approved inline disclosure, usage and cost limits, and strict whole-reply validation. The single approved synthetic live smoke test (`A22`) was completed in Sprint 2; that approval is consumed and must not be repeated without new owner authorization. Generation remains disabled by default until configured.
 
 Examples in this document are illustrative, not a starter deck.
