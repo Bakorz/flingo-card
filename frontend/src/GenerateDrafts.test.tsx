@@ -12,6 +12,7 @@ import {
   generateFlashcardDrafts,
   getAiStatus,
   getFlashcard,
+  getOrganization,
   listFlashcards,
   updateFlashcard,
 } from './services/api';
@@ -32,6 +33,7 @@ vi.mock('./services/api', async (importOriginal) => ({
   generateFlashcardDrafts: vi.fn(),
   getAiStatus: vi.fn(),
   getFlashcard: vi.fn(),
+  getOrganization: vi.fn(),
   listFlashcards: vi.fn(),
   updateFlashcard: vi.fn(),
 }));
@@ -103,6 +105,7 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   vi.mocked(getAiStatus).mockResolvedValue(enabledStatus);
+  vi.mocked(getOrganization).mockResolvedValue({ folders: [], decks: [], categories: [], assignments: [] });
   vi.mocked(listFlashcards).mockResolvedValue({ items: [], total: 0 });
 });
 

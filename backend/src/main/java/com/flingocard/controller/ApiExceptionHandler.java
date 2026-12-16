@@ -3,10 +3,15 @@ package com.flingocard.controller;
 import com.flingocard.dto.ApiError;
 import com.flingocard.service.AiException;
 import com.flingocard.service.FlashcardNotFoundException;
+import com.flingocard.service.NameConflictException;
+import com.flingocard.service.ResourceNotFoundException;
+import com.flingocard.service.ValidationException;
 import jakarta.servlet.http.HttpServletRequest;
+import java.sql.SQLException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -38,13 +43,44 @@ public class ApiExceptionHandler {
                 new ApiError("VALIDATION_ERROR", "Check the highlighted fields.", fields), request);
     }
 
+    @ExceptionHandler(ValidationException.class)
+    ResponseEntity<ApiError> domainValidation(ValidationException failure, HttpServletRequest request) {
+        return errorResponse(HttpStatus.BAD_REQUEST,
+                new ApiError("VALIDATION_ERROR", "Check the highlighted fields.", failure.fieldErrors()), request);
+    }
+
+    @ExceptionHandler(NameConflictException.class)
+    ResponseEntity<ApiError> nameConflict(NameConflictException failure, HttpServletRequest request) {
+        return errorResponse(HttpStatus.CONFLICT,
+                new ApiError("NAME_CONFLICT", "That name is already in use.", Map.of("name", failure.fieldMessage())),
+                request);
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    ResponseEntity<ApiError> dataIntegrityViolation(
+            DataIntegrityViolationException failure, HttpServletRequest request) {
+        String sqlState = findSqlState(failure);
+        if ("23505".equals(sqlState)) {
+            return errorResponse(HttpStatus.CONFLICT,
+                    new ApiError("NAME_CONFLICT", "That name is already in use.",
+                            Map.of("name", "That name is already in use.")),
+                    request);
+        }
+        if ("23503".equals(sqlState)) {
+            return errorResponse(HttpStatus.NOT_FOUND,
+                    new ApiError("NOT_FOUND", "The requested resource was not found."), request);
+        }
+        return errorResponse(HttpStatus.INTERNAL_SERVER_ERROR,
+                new ApiError("INTERNAL_ERROR", "Something went wrong. Please try again."), request);
+    }
+
     @ExceptionHandler(HttpMessageNotReadableException.class)
     ResponseEntity<ApiError> invalidRequest(HttpServletRequest request) {
         return errorResponse(HttpStatus.BAD_REQUEST,
                 new ApiError("INVALID_REQUEST", "The request body could not be read."), request);
     }
 
-    @ExceptionHandler({NoHandlerFoundException.class, FlashcardNotFoundException.class})
+    @ExceptionHandler({NoHandlerFoundException.class, FlashcardNotFoundException.class, ResourceNotFoundException.class})
     @ResponseStatus(HttpStatus.NOT_FOUND)
     ApiError notFound() {
         return new ApiError("NOT_FOUND", "The requested resource was not found.");
@@ -77,6 +113,18 @@ public class ApiExceptionHandler {
             builder.cacheControl(CacheControl.noStore());
         }
         return builder.body(body);
+    }
+
+    private static String findSqlState(Throwable failure) {
+        Throwable cursor = failure;
+        int depth = 0;
+        while (cursor != null && depth++ < 32) {
+            if (cursor instanceof SQLException sqlEx && sqlEx.getSQLState() != null) {
+                return sqlEx.getSQLState();
+            }
+            cursor = cursor.getCause();
+        }
+        return null;
     }
 
     private static boolean isAiEndpoint(HttpServletRequest request) {

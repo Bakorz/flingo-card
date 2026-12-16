@@ -7,6 +7,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -57,14 +58,34 @@ class FlashcardPostgresIT {
     void flywayOwnsTheSchemaAndTheRuntimeOnlyHasApplicationPrivileges() {
         assertThat(jdbc.queryForObject("select current_database()", String.class)).isEqualTo("flingocard_it");
         assertThat(jdbc.queryForObject("select current_user", String.class)).isEqualTo("flingocard_app");
+        List<String> allTables = List.of(
+                "categories",
+                "decks",
+                "flashcard_categories",
+                "flashcards",
+                "flyway_schema_history",
+                "folders");
         assertThat(jdbc.queryForList("""
-                select tableowner from pg_tables where schemaname = 'public'
-                and tablename in ('flashcards', 'flyway_schema_history')
-                """, String.class)).containsExactly("flingocard_migrator", "flingocard_migrator");
+                select tableowner from pg_tables where schemaname = 'public' order by tablename
+                """, String.class)).hasSize(allTables.size()).containsOnly("flingocard_migrator");
+        assertThat(jdbc.queryForList("""
+                select tablename from pg_tables where schemaname = 'public' order by tablename
+                """, String.class)).containsExactlyElementsOf(allTables);
         assertThat(jdbc.queryForObject("select has_schema_privilege('public', 'CREATE')", Boolean.class)).isFalse();
         assertThat(jdbc.queryForObject("""
                 select has_table_privilege('public.flyway_schema_history', 'SELECT,INSERT,UPDATE,DELETE')
                 """, Boolean.class)).isFalse();
+        for (String appTable : List.of("categories", "decks", "flashcard_categories", "flashcards", "folders")) {
+            for (String privilege : List.of("SELECT", "INSERT", "UPDATE", "DELETE")) {
+                assertThat(jdbc.queryForObject(
+                        "select has_table_privilege(?, ?)",
+                        Boolean.class,
+                        "public." + appTable,
+                        privilege))
+                        .as("runtime privilege %s on %s", privilege, appTable)
+                        .isTrue();
+            }
+        }
     }
 
     @Test

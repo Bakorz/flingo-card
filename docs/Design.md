@@ -1,8 +1,8 @@
 # FlingoCard — Screen and interaction design
 
-**Shipped:** My flashcards, New/Edit flashcard, Study, and optional [Sprint 2 draft review](#sprint-2-draft-review). The collection helps the learner recognize words quickly. Study deliberately hides the same information so they can practice recall. Draft review prepares new cards without changing manual entry.
+**Shipped:** My flashcards, New/Edit flashcard, Study, optional [Sprint 2 draft review](#sprint-2-draft-review), and [Sprint 3 organization and scoped Study](#sprint-3-organization-and-scoped-study). The collection helps the learner recognize words quickly. Study deliberately hides the same information so they can practice recall. Draft review prepares new cards without changing manual entry.
 
-[Requirements and field limits](PRD.md) · [Routes and data](Architecture.md) · [Acceptance checks](Sprint.md) · [Contributor guide](Agents.md)
+[Requirements and field limits](PRD.md) · [Routes and data](Architecture.md) · [Acceptance checks](Sprint.md) · [Contributor guide](Agents.md) · [Sprint 3 screens](#sprint-3-organization-and-scoped-study)
 
 ## Blue Hour Lemon
 
@@ -32,11 +32,12 @@ React + TypeScript + Vite (using `react-router-dom` and Bootstrap 5 CSS-only, wi
 
 | Browser route | Screen | Source of displayed data |
 | --- | --- | --- |
-| `/` or `/flashcards` | My flashcards | The collection response supplies cards and the total count. `/` opens `/flashcards`. Active search syncs to `/flashcards?q=...` so browser refresh preserves the query, while create, edit, and delete return to `/flashcards`. |
+| `/` or `/flashcards` | My flashcards | The collection and organization responses supply cards, counts, saved groups, and scope options. `/` opens `/flashcards`. Active filter and search sync to `/flashcards?scope=...&q=...` so browser refresh preserves both, while create, edit, and delete return to unfiltered `/flashcards`. |
+| `/organize` | Manage groups | Fetch `GET /api/organization` and let the learner create, rename, move, or safely delete folders, decks, and categories. |
 | `/flashcards/new` | New flashcard | A blank draft held in React until saved or discarded. |
 | `/flashcards/generate` | Generate drafts → Review drafts | Start with a blank prompt. Keep the response, selections, and edits in React only. A direct visit never generates or saves anything. |
 | `/flashcards/:id/edit` | Edit flashcard | Fetch the saved card by ID, then edit a copy. A direct link must work after refresh. Missing IDs and non-numeric IDs (for example `/flashcards/abc/edit`) show the same not-found message (“This card is no longer in your collection.”) and never open a blank create form. |
-| `/study` | Study | Fetch the entire collection without a search filter. Keep the session in memory. |
+| `/study` | Study | When `scope` is omitted, fetch only `GET /api/flashcards` without organization data. When `?scope=...` is present, read cards without `q` alongside `GET /api/organization` and study that full group. Keep the session in memory. |
 
 Use the same form component for both editor routes. Keep success messages separate from the next list request: if a save succeeds but reloading the collection fails, tell the learner the card was saved and offer to reload the list, not resubmit the card.
 
@@ -213,6 +214,23 @@ The sketch shows a selection after review in a strict two-step flow: once drafts
 - **Language:** Use English for controls and feedback. Mark Chinese text (Hanzi and example sentences) with `lang="zh-Hans"` and Pinyin with `lang="zh-Latn-pinyin"` for assistive technology. Do not replace selectable text with images.
 - **Layout:** Center the form and study surface in a comfortable reading column. Let long text wrap and the page grow vertically. Do not clip notes, hide controls behind a fixed footer, or require a swipe to proceed.
 - **Access:** Maintain visible focus, text contrast of at least 4.5:1 for normal text, and comfortably sized touch controls (aim for 44 × 44 CSS pixels). Test at 320 px wide, at desktop width, and with 200% zoom. Information must remain clear without color or motion.
-- **Scope:** Use direct changes of state for answer reveal. No animation, score, timer, deck selector, or sign-in screen is in scope; Sprint 2 adds only the optional secondary **Generate drafts** link when enabled.
+- **Shipped scope:** Use direct changes of state for answer reveal, with no animation, score, timer, or sign-in screen. Sprint 2 adds the optional secondary **Generate drafts** link when enabled; Sprint 3 adds **Manage groups** (`/organize`), inline per-card **Organize**, and group-scoped Browse and Study.
 
 The example cards illustrate the layout. They must not be inserted into a new learner's database.
+
+## Sprint 3 organization and scoped Study
+
+**Implemented in Sprint 3 ([US-16–US-19](Sprint.md#sprint-3-backlog)).** Keep the Blue Hour Lemon palette, vocabulary-first card layout, and **New flashcard** as the collection's primary action.
+
+| Surface | Behavior |
+| --- | --- |
+| My flashcards | Keep **Manage groups** available even if the collection is empty. Use a labeled native selector for **All cards**, **Unfiled**, folders (showing card count, e.g. `HSK 1 (2)`, matching **Study HSK 1 (2)**), decks qualified by folder, and categories. Preserve existing accessible labels (`Search Hanzi, Pinyin, or English`, `Search`, `Study all N`, and unfiltered `N cards` / `M of N cards`). Apply scope and text search on explicit submit. `/flashcards?scope=deck:12&q=shui` restores both after refresh or Back/Forward. **Clear search** preserves scope; **All cards** preserves active text search; Create, Edit, and Delete continue returning to unfiltered `/flashcards`. |
+| Manage groups (`/organize`) | Use three named sections for Folders, Decks, and Categories, with alphabetical lists, counts (folders show both deck and card counts, e.g. `2 decks · 2 cards`), and inline create/edit controls. The deck form offers **No folder**. Show inline `fieldErrors.name` feedback for both `400 VALIDATION_ERROR` (including reserved `Unfiled`) and `409 NAME_CONFLICT`. Name the target before deletion and explain what stays: e.g., “Delete Lesson 1? Its 8 cards will move to Unfiled.” and “Delete HSK 1? Its 2 decks will move to the top level. No cards will be deleted.” Focus Cancel first; Escape cancels and returns focus to the trigger. After confirmed removal, focus the section heading and announce the result. On an unconfirmed write, keep edits visible, state that the change could not be confirmed, and offer a read-only reload without replaying the write. |
+| Organize a saved card | Show saved deck and category names. Provide one inline action panel at a time across the collection, mutually exclusive with Delete. Use a labeled deck selector (including **Unfiled**) and native category checkboxes grouped with a fieldset and legend. **Save organization** submits once; Cancel discards changes. Keep choices on rejection; on an unconfirmed write, keep selections, say the save could not be confirmed, and offer a read-only refresh without replaying the write. If the saved card leaves the current view, retain the filter, announce the move, and focus the results heading; if it stays in view, close the panel, announce the update, and return focus to that card's **Organize** button. |
+| Scoped Study | Keep **Study all N** on `/study`, ignoring both filters (without loading organization data). Show a separate **Study [group] (N)** link for a nonempty group, e.g. `/study?scope=deck:12`, and show the active scope in the Study page heading/context (e.g. `Study — Drinks`) while keeping the card prompt strictly Hanzi-only (never showing group labels on the prompt). When text search is active, explain that this studies the entire group, not just the matches. **Back** returns to validated originating `/flashcards...` navigation state (must start with `/flashcards` and not `//`) when known, otherwise to `/flashcards?scope=...` (or `/flashcards` when scope is omitted or invalid). |
+
+Show the matching count, the group count before text search, and the total collection count distinctly. Empty collection, empty group, search with no matches, invalid or deleted scope, and failed reads get distinct states: check invalid/deleted scope and scoped organization-read failure before rendering the empty-collection state, and distinguish an empty group (`groupCount === 0`) from a search with no matches when both `scope` and `q` are active. Offer a retry for failed reads and a way back to **All cards** for an invalid or deleted scope; never silently open an all-card session. If organization cannot load, keep unfiltered actions usable while offering a retry for group-dependent actions.
+
+Each Study visit starts a new snapshot in newest-first order. Keep Hanzi-only fronts, accessible answer reveal, position, navigation, shuffle, and shortcuts. Don't show group labels on the prompt or save session progress. Do not change manual creation or AI review to collect group assignments.
+
+Use visible labels, native keyboard behavior, logical focus order, and announced results. Group names and other learner text render literally and wrap (`overflow-wrap: anywhere` on group names; `max-width: 100%; min-width: 0` on native `<select>` controls). Verify long names, contrast, focus, announcements, and reflow at 320 px, desktop, and 200% zoom ([A39](Sprint.md#sprint-3-acceptance-checks)).

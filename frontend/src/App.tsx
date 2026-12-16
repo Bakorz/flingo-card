@@ -4,6 +4,7 @@ import { CollectionPage } from './pages/CollectionPage';
 import { NewFlashcardPage } from './pages/NewFlashcardPage';
 import { GenerateFlashcardsPage } from './pages/GenerateFlashcardsPage';
 import { EditFlashcardPage } from './pages/EditFlashcardPage';
+import { OrganizePage } from './pages/OrganizePage';
 import { StudyPage } from './pages/StudyPage';
 
 function UnavailablePage() {
@@ -32,6 +33,7 @@ export default function App() {
           <Route path="/flashcards/new" element={<NewFlashcardPage />} />
           <Route path="/flashcards/generate" element={<GenerateFlashcardsPage />} />
           <Route path="/flashcards/:id/edit" element={<EditFlashcardPage />} />
+          <Route path="/organize" element={<OrganizePage />} />
           <Route path="/study" element={<StudyPage />} />
           <Route path="*" element={<UnavailablePage />} />
         </Routes>
