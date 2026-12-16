@@ -1,6 +1,75 @@
+# FlingoCard — Sprint 3.1: Organization stabilization
+
+**Status:** Planned, not implemented · **Estimate:** Two working days for one developer · **Latest shipped:** [Sprint 3](#flingocard--sprint-3-decks-folders-and-categories)
+
+**Goal:** A pasted blank name cannot make groups inaccessible, a malformed assignment cannot move a card, and saving organization refreshes both the visible cards and their counts without requiring a page reload.
+
+## Sprint 3.1 baseline
+
+Independent validation on merged `main` at `eeeb735` passed 184 backend unit/API tests, 13 PostgreSQL integration tests, 107 frontend tests, the production build, and six Chromium runs (AI disabled and `fake-ai`, each at desktop, 320 px, and native 200% zoom). Additional probes reproduced the following failures. **Reopen A32, A35, and A36**; the earlier passes describe the original scenarios, not these edge cases. These results are a baseline, not evidence that 3.1 has shipped.
+
+| Defect | Reproduction on Sprint 3 | Impact |
+| --- | --- | --- |
+| BUG-01 | In Manage groups, create a category containing only a non-breaking space (`U+00A0`). The server persisted it with `201`; the client rejected the receipt and subsequent organization reads. | Reloading did not restore Manage groups or the collection's group controls. |
+| BUG-02 | On a filed card, submit only `categoryIds`. The server returned `200` and unfiled it. In separate requests, `deckId: 1.7` and `categoryIds: [1.9]` were accepted as ID `1`. | Invalid requests changed saved relationships instead of failing without a write. |
+| BUG-03 | Open Organize for 水. In another client, add 茶 to Lesson 1. Save 水 to Lesson 1 in the first client and filter by that deck. Only organization was refetched. | The view showed 水 alone and “2 cards in Lesson 1 · 1 total” until a full reload. |
+
+## Sprint 3.1 backlog
+
+| ID | Priority | Work | Traceability |
+| --- | --- | --- | --- |
+| FIX-04 | High | Align Unicode group-name validation and provide non-destructive recovery for existing blank names. | US-16 · A32 · A41–A42 |
+| FIX-05 | Medium | Enforce complete assignment requests and integer IDs before mutation. | US-17 · A35 · A43–A44 |
+| FIX-06 | Medium | Refresh cards and organization together after a confirmed assignment save. | US-18 · A36 · A45–A47 |
+| TEST-01 | Required | Reproduce each failure in a failing regression first; retain positive controls for valid requests, recovery, and focus. | A41–A47 |
+| DOC-02 | Required | Distinguish the merged Sprint 3 baseline from new results; update the recovery and request contracts after verification. | A48 |
+| REL-02 | Required | Run the offline release suite and record evidence and limitations. | A48 |
+
+**Scope:** Fix existing behavior only. Keep the schema and V1–V3 migrations, vocabulary fields, routes, AI provider, and one-deck model unchanged. No automatic data cleanup, new features, background synchronization, or write retries. If safe recovery needs a migration, stop and review the scope before proceeding; never modify an applied migration or reset a learner volume.
+
+## Sprint 3.1 schedule
+
+### Day 1 — Prevent invalid writes and restore access
+
+- [ ] **TEST-01 / FIX-04:** Reproduce BUG-01 through the browser and API. Test the [name normalizer](../backend/src/main/java/com/flingocard/service/OrganizationNameNormalizer.java) and [client validation](../frontend/src/services/api.ts) against the same cases. Cover create, rename, and a pre-existing invalid row. Keep strict write receipts; verify a learner can rename the affected group without losing assignments. Run A41–A42.
+- [ ] **TEST-01 / FIX-05:** Test raw JSON at the HTTP boundary, not just constructed Java records. Distinguish omitted `deckId` from explicit `null` and prevent fractional coercion before the [assignment transaction](../backend/src/main/java/com/flingocard/service/OrganizationService.java). Compare database state before and after each refusal. Run A43–A44.
+
+### Day 2 — Refresh the right view and verify the release
+
+- [ ] **TEST-01 / FIX-06:** Reproduce BUG-03 with two clients and a deterministic delayed-read test. Update the [collection refresh path](../frontend/src/pages/CollectionPage.tsx) so a confirmed save refreshes both sources for the current query. Cover reverse completion order, changed filters, failed reads, and keyboard focus. Run A45–A47.
+- [ ] **DOC-02 / REL-02:** Repeat A32, A35, and A36 with the new cases, run A48, and reconcile the [product](PRD.md), [interaction](Design.md), [technical](Architecture.md), and [handoff](Agents.md) guidance with the actual result. If a blocker remains, leave that check open and report it rather than dropping the recovery tests.
+
+## Sprint 3.1 acceptance checks
+
+Use synthetic cards and isolated PostgreSQL 17 only. Restore the fixture between mutating cases. See the [technical decisions](Architecture.md#sprint-31-stabilization-contract-planned) and [recovery behavior](Design.md#sprint-31-recovery-and-refresh-planned).
+
+| ID | Exercise | Pass condition |
+| --- | --- | --- |
+| A41 | Create and rename folders, decks, and categories with blank, ordinary-space, `U+00A0`, `U+202F`, `U+3000`, `U+FEFF`, and mixed whitespace names. Also test controls, padded valid names, `Unfiled`, NFC equivalents, and 80/81 code points. | Invalid names produce `400 VALIDATION_ERROR` with `fieldErrors.name`, no mutation, and a focused inline error. Equivalent duplicates remain `409`. Valid names retain internal spacing, accents, and spelling. A fresh organization read works. |
+| A42 | Seed an already-persisted blank group in a disposable V3 fixture with linked decks/cards. Open Browse and Manage groups, cancel a rename, then explicitly rename and reload. | Other groups stay available. The affected row is identifiable and renamable; simply opening or cancelling writes nothing. The same ID, links, card content, timestamps, and order survive. Unrelated malformed responses are still rejected. |
+| A43 | Start with a filed and categorized card. Omit each required property separately; send fractional, string, boolean, zero, negative, duplicate, or null element IDs and a null category list. | Every malformed request returns a structured `400`, never a successful coerced ID. No deck, category link, card field, or timestamp changes. |
+| A44 | Send valid integer IDs, explicitly unfile while retaining categories, then clear with `{deckId:null, categoryIds:[]}`. Repeat stale reference, missing CSRF, mid-write failure, and lost confirmation cases. | A valid `200` receipt matches the saved assignment. `404`, `403`, and known rollback leave state intact. Lost confirmation retains choices and offers read-only recovery with no replay. |
+| A45 | Repeat BUG-03. Inspect requests and visible IDs after the save, without refreshing the browser. Repeat with `q=shui` in Lesson 1. | One deliberate PUT triggers fresh card and organization reads. Both 水 and 茶 appear once without search; `shui` shows one match, two in the deck, two total. **Study Lesson 1 (2)** includes both. |
+| A46 | Delay either read, change scope/query before completion, and save once with the card staying in scope and once with it moving out. | No stale response replaces a newer view or mixes old totals with new assignments. Preserve filters, announce the result, and restore focus to the card's Organize button or the results heading as appropriate. |
+| A47 | After a confirmed save, fail the card read and organization read separately. Retry reads; also drop the original PUT response in a separate run. | A confirmed save stays confirmed. A failed refresh is not an empty collection or a failed save. Retry never resends the PUT. Unfiltered actions remain independent of group loading; a scoped view never falls back to all cards. An uncertain write stays distinct. |
+| A48 | Run the release gates below and check handoff documentation. | Record actual new results, outstanding risks, and any skips. Keep historical release evidence separate. |
+
+## Sprint 3.1 release gates
+
+- [ ] Record before/after evidence for BUG-01–BUG-03. A41–A47 and the reopened A32, A35, and A36 must pass before closing the defects.
+- [ ] Run `./mvnw -B -ntp -o verify` under JDK 21 in `backend/` with live provider settings unset, including fresh and upgraded PostgreSQL fixtures and rollback. Run `npm test` and `npm run build` in `frontend/`. Inspect test counts and failures rather than relying on the previous totals.
+- [ ] Run the integrated browser checks with AI disabled and `fake-ai` at desktop, 320 px, and native 200% zoom. Verify keyboard and pointer recovery, scoped Study, Study all, manual saves, AI batch atomicity and explicit approval, no external provider traffic, and cleanup of disposable resources. Do not repeat live A22.
+- [ ] Verify links, historical records, and `git diff --check`. Record the tested revision, commands, results, and limitations. No commit or push without separate instruction.
+
+## Sprint 3.1 verification
+
+_No implementation or release results yet. Keep this section separate from the Sprint 3 baseline._
+
+---
+
 # FlingoCard — Sprint 3: Decks, folders, and categories
 
-**Status:** Complete; A31–A40 verified · **Capacity:** Five working days for one developer · **Shipped records:** [Sprint 2.1](#flingocard--sprint-21-stabilization) · [Sprint 2](#sprint-2-record) · [Sprint 1](#sprint-1-record)
+**Status:** Shipped; original A31–A40 results below. [Post-merge validation](#sprint-31-baseline) reopened A32, A35, and A36. · **Capacity:** Five working days for one developer · **Shipped records:** [Sprint 2.1](#flingocard--sprint-21-stabilization) · [Sprint 2](#sprint-2-record) · [Sprint 1](#sprint-1-record)
 
 **Goal:** Organize saved Mandarin cards without copying them, then study exactly one folder, deck, or category offline. Keep **Study all** and the existing manual and AI save flows working as before.
 
@@ -67,7 +136,7 @@ All Sprint 3 acceptance checks passed on the `feat/sprint-3-organization` branch
 - **Frontend (`npm test` then `npm run build`):** Passed **107 Vitest tests across 7 files** (`api.test.ts` 36, `GenerateDrafts.test.tsx` 27, `SprintFlows.test.tsx` 20, `App.test.tsx` 10, `BrowseAndStudyScope.test.tsx` 7, `OrganizePage.test.tsx` 4, `OrganizeCard.test.tsx` 3), TypeScript checking (`tsc --noEmit`), and the Vite production build with zero failures or skips.
 - **Browser release fixes verified:** Day 5 CSS verification identified and fixed three defects before re-running the full browser matrix and frontend suite: added `#BBCBFF` chevron contrast and Forced Colors `appearance: auto` fallback for native `<select class="form-select">`, styled `<button class="card-edit">` cleanly with `>= 44 × 44` CSS-pixel target minimums (`min-inline-size: 2.75rem`) across `Edit`/`Organize`/`Delete`, and added `overflow-wrap: anywhere` / `max-inline-size: 100%` wrapping so 80-character unbroken group names reflow without horizontal overflow.
 - **Integrated Chromium checks (desktop `1280×900`, `320×720`, and native 200% zoom CSS width `1280→640`, DPR `1→2`, `visualViewport.scale=1`):** Executed against the compiled Spring Boot JAR, `frontend/dist`, and an ephemeral PostgreSQL 17 container in both **AI disabled** and **`fake-ai`** modes with zero external HTTP(S)/WebSocket requests, zero page errors, zero prompt/draft/trigger/organization strings in backend logs, verified WCAG text/control/focus contrast (`>= 4.5:1` text, `>= 3:1` borders), and zero horizontal overflow or sub-44 px action targets.
-- **Migration & documentation audit:** `git diff --check` exited clean (`0`); `V1__initial_schema.sql`, `V2__add_example_sentence_pinyin.sql`, and Sprint 1/2/2.1 records in `docs/Sprint.md` remain unchanged; all local Markdown links, anchors, and line-range citations audited valid. Changes remain uncommitted on `feat/sprint-3-organization` (no push).
+- **Migration & documentation audit:** `git diff --check` exited clean (`0`); `V1__initial_schema.sql`, `V2__add_example_sentence_pinyin.sql`, and Sprint 1/2/2.1 records in `docs/Sprint.md` remain unchanged; all local Markdown links, anchors, and line-range citations audited valid. This evidence was collected on `feat/sprint-3-organization` before merge to `main` at `eeeb735`.
 
 ### Acceptance results
 
@@ -84,7 +153,7 @@ All Sprint 3 acceptance checks passed on the `feat/sprint-3-organization` branch
 | A39 | **Pass.** Verified keyboard and pointer completion across `/organize`, Browse filters, inline **Organize**, and scoped Study in desktop (`1280×900`), `320×720`, and native Chromium 200% zoom (`1280→640`, `visualViewport.scale=1`) with passing contrast, visible focus rings, `>= 44 px` action targets, 80-char wrapping (`overflow-wrap: anywhere`), and zero horizontal overflow. |
 | A40 | **Pass.** Backend `./mvnw -B -ntp -o verify` (184 unit/API + 13 Postgres ITs), frontend `npm test && npm run build` (107 tests + clean bundle), and offline AI-disabled & `fake-ai` integrated Chromium checks passed; manual & AI batch saves started unfiled, atomic batch rollback preserved cards and assignments, and A1–A21 / A23–A30 remained green without repeating live `A22`. |
 
-**Remaining limitations:** Live DeepSeek (`A22`) remains a historical Sprint 2 record and was not repeated. Browser verification ran in headless Chromium (desktop, 320 px viewport, and native 200% page zoom via local extension) and Vitest/jsdom rather than physical mobile hardware or a spoken screen reader. Release code and documentation updates stay uncommitted on `feat/sprint-3-organization` awaiting owner review.
+**Remaining limitations:** Live DeepSeek (`A22`) remains a historical Sprint 2 record and was not repeated. Browser verification ran in headless Chromium (desktop, 320 px viewport, and native 200% page zoom via local extension) and Vitest/jsdom rather than physical mobile hardware or a spoken screen reader. For the additional cases found on merged `main`, see the [Sprint 3.1 baseline](#sprint-31-baseline).
 
 ---
 

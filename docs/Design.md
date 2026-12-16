@@ -218,6 +218,14 @@ The sketch shows a selection after review in a strict two-step flow: once drafts
 
 The example cards illustrate the layout. They must not be inserted into a new learner's database.
 
+## Sprint 3.1 recovery and refresh (planned)
+
+These are [stabilization requirements](Sprint.md#sprint-31-acceptance-checks), not shipped interactions.
+
+- **Blank name on create or rename:** Focus the name field and show the server's inline validation message. Keep the form editable; do not show a success notice or ask the learner to reload for a known refusal.
+- **Already saved blank name:** Keep other groups usable. Give the affected group a temporary, distinguishable label such as **Unnamed category #12** wherever its name is needed. In Manage groups explain that it needs a name and use the existing rename action. The temporary label is not an editable default or an automatic write. Cancel preserves the original group and every assignment. After a confirmed rename, use its new name throughout.
+- **After saving organization:** Keep search and group selection. Announce confirmed success separately from a failed refresh, e.g. “Organization saved. We couldn't refresh your cards.” Offer a read-only retry. Restore focus after the refreshed results render, not on a control about to disappear. If the write itself is unconfirmed, retain the existing warning, selections, and read-only recovery instead.
+
 ## Sprint 3 organization and scoped Study
 
 **Implemented in Sprint 3 ([US-16–US-19](Sprint.md#sprint-3-backlog)).** Keep the Blue Hour Lemon palette, vocabulary-first card layout, and **New flashcard** as the collection's primary action.
