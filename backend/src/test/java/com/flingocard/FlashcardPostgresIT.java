@@ -99,7 +99,7 @@ class FlashcardPostgresIT {
             assertThat(bootstrap.headers().allValues("set-cookie")).singleElement().asString()
                     .startsWith(cookie + ";").contains("SameSite=Lax").doesNotContain("HttpOnly");
 
-            assertThat(list(client)).isEqualTo(json.readTree("{\"items\":[],\"total\":0}"));
+            assertEmptyCollection(list(client));
             var study = create(client, cookie, csrf, Map.of(
                     "term", " 学习 ", "pronunciation", " xuéxí ", "meaning", "to study",
                     "exampleSentence", " 我每天学习中文。 ", "exampleSentencePinyin", " Wǒ měitiān xuéxí Zhōngwén. ",
@@ -188,7 +188,7 @@ class FlashcardPostgresIT {
             assertThat(collection.get("items").get(0)).isEqualTo(green);
             String lastPath = "/api/flashcards/" + green.get("id").asLong();
             assertDeleted(send(client, write(lastPath, cookie, csrf).DELETE().build()));
-            assertThat(list(client)).isEqualTo(json.readTree("{\"items\":[],\"total\":0}"));
+            assertEmptyCollection(list(client));
         }
     }
 
@@ -262,8 +262,14 @@ class FlashcardPostgresIT {
                     .doesNotContainIgnoringCase("database", "key", "401");
 
             assertThat(jdbc.queryForObject("select count(*) from flashcards", Long.class)).isZero();
-            assertThat(list(client)).isEqualTo(json.readTree("{\"items\":[],\"total\":0}"));
+            assertEmptyCollection(list(client));
         }
+    }
+
+    private void assertEmptyCollection(JsonNode collection) throws Exception {
+        assertThat(collection).isEqualTo(json.readTree("""
+                {"items":[],"total":0,"cardSetVersion":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}
+                """));
     }
 
     private void assertSearch(HttpClient client, String query, JsonNode... matches) throws Exception {

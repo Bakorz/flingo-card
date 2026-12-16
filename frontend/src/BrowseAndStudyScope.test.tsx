@@ -216,6 +216,23 @@ describe('Scoped Browse (US-18 / A36, A38)', () => {
 });
 
 describe('Scoped Study (US-19 / A37, A38)', () => {
+  it('repairs a mismatched roster before starting a scoped session', async () => {
+    const oldVersion = 'a'.repeat(64);
+    const newVersion = 'b'.repeat(64);
+    vi.mocked(listFlashcards)
+      .mockResolvedValueOnce({ items: [water], total: 1, cardSetVersion: oldVersion })
+      .mockResolvedValueOnce({ items: [tea, water], total: 2, cardSetVersion: newVersion });
+    vi.mocked(getOrganization).mockResolvedValue({ ...demoOrg, cardSetVersion: newVersion, assignments: [
+      { flashcardId: 1, deckId: 10, categoryIds: [] },
+      { flashcardId: 2, deckId: 10, categoryIds: [] },
+    ] });
+
+    show('/study?scope=deck:10');
+    expect(await screen.findByRole('heading', { name: '茶' })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('1 of 2');
+    expect(listFlashcards).toHaveBeenCalledTimes(2);
+    expect(getOrganization).toHaveBeenCalledTimes(2);
+  });
   it('never calls getOrganization on unfiltered /study (Study all) and preserves existing Study all behavior', async () => {
     const user = show('/study');
     expect(await screen.findByRole('heading', { name: 'Study' })).toBeInTheDocument();
@@ -319,5 +336,61 @@ describe('Scoped Study (US-19 / A37, A38)', () => {
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByRole('heading', { name: 'Study — Drinks' })).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('1 of 2: 茶');
+  });
+
+  it('A42: renders Unnamed fallback labels across Browse Group selector, card tags, inline Organize panel, scoped count, Study link, and /study headings', async () => {
+    const unicodeOrg: OrganizationData = {
+      folders: [
+        { id: 1, name: '\u00A0' },
+        { id: 2, name: '\u3000' },
+      ],
+      decks: [
+        { id: 10, name: '\u202F', folderId: 1 },
+      ],
+      categories: [
+        { id: 20, name: '\uFEFF' },
+      ],
+      assignments: [
+        { flashcardId: 1, deckId: 10, categoryIds: [20] },
+      ],
+    };
+    vi.mocked(getOrganization).mockResolvedValue(unicodeOrg);
+
+    const user = show('/flashcards');
+    expect(await screen.findByText('3 cards')).toBeInTheDocument();
+
+    const scopeSelect = screen.getByLabelText('Group');
+    expect(within(scopeSelect).getByRole('option', { name: 'Unnamed folder #1 (1)' })).toBeInTheDocument();
+    expect(within(scopeSelect).getByRole('option', { name: 'Unnamed deck #10 · Unnamed folder #1 (1)' })).toBeInTheDocument();
+    expect(within(scopeSelect).getByRole('option', { name: 'Unnamed category #20 (1)' })).toBeInTheDocument();
+
+    const waterCard = screen.getByRole('heading', { name: '水' }).closest('li')!;
+    expect(within(waterCard).getByText('Deck: Unnamed deck #10 · Unnamed folder #1')).toBeInTheDocument();
+    expect(within(waterCard).getByText('Unnamed category #20')).toBeInTheDocument();
+
+    await user.click(within(waterCard).getByRole('button', { name: 'Organize 水' }));
+    expect(within(within(waterCard).getByLabelText('Deck')).getByRole('option', { name: 'Unnamed deck #10 · Unnamed folder #1' })).toBeInTheDocument();
+    expect(within(waterCard).getByLabelText('Unnamed category #20')).toBeInTheDocument();
+
+    await user.selectOptions(scopeSelect, 'deck:10');
+    await user.click(screen.getByRole('button', { name: 'Search' }));
+    expect(await screen.findByText('1 card in Unnamed deck #10 · 3 total')).toBeInTheDocument();
+    const studyDeckLink = screen.getByRole('link', { name: 'Study Unnamed deck #10 (1)' });
+    expect(studyDeckLink).toHaveAttribute('href', '/study?scope=deck:10');
+
+    await user.click(studyDeckLink);
+    expect(await screen.findByRole('heading', { name: 'Study — Unnamed deck #10' })).toBeInTheDocument();
+
+    cleanup();
+    render(<MemoryRouter initialEntries={['/study?scope=folder:1']}><App /></MemoryRouter>);
+    expect(await screen.findByRole('heading', { name: 'Study — Unnamed folder #1' })).toBeInTheDocument();
+
+    cleanup();
+    render(<MemoryRouter initialEntries={['/study?scope=category:20']}><App /></MemoryRouter>);
+    expect(await screen.findByRole('heading', { name: 'Study — Unnamed category #20' })).toBeInTheDocument();
+
+    cleanup();
+    render(<MemoryRouter initialEntries={['/study?scope=folder:2']}><App /></MemoryRouter>);
+    expect(await screen.findByRole('heading', { name: 'No cards in Unnamed folder #2 to study' })).toBeInTheDocument();
   });
 });

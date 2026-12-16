@@ -396,4 +396,79 @@ describe('API client', () => {
       .rejects.toBeInstanceOf(ApiError);
     expect(fetch).toHaveBeenCalledTimes(5);
   });
+
+  it('allows Unicode whitespace names in GET /api/organization while strictly rejecting empty, non-string, ISO controls, bad IDs, duplicates, and missing arrays', async () => {
+    const unicodeOrg = {
+      folders: [{ id: 1, name: '\u00A0' }, { id: 2, name: 'HSK 1' }],
+      decks: [{ id: 10, name: '\u202F', folderId: 1 }, { id: 11, name: '\u3000', folderId: null }],
+      categories: [{ id: 20, name: '\uFEFF' }],
+      assignments: [{ flashcardId: 5, deckId: 10, categoryIds: [20] }],
+    };
+    const malformedPayloads: unknown[] = [
+      { ...unicodeOrg, folders: [{ id: 1, name: '' }] },
+      { ...unicodeOrg, decks: [{ id: 10, name: null, folderId: 1 }] },
+      { ...unicodeOrg, categories: [{ id: 20, name: 123 }] },
+      { ...unicodeOrg, folders: [{ id: 1, name: '\t' }] },
+      { ...unicodeOrg, decks: [{ id: 10, name: 'Lesson\n1', folderId: 1 }] },
+      { ...unicodeOrg, categories: [{ id: 20, name: '\u0085' }] },
+      { ...unicodeOrg, folders: [{ id: 0, name: 'HSK 1' }] },
+      { ...unicodeOrg, decks: [{ id: 10, name: 'Lesson 1', folderId: 0 }] },
+      { ...unicodeOrg, assignments: [{ flashcardId: -1, deckId: 10, categoryIds: [] }] },
+      { ...unicodeOrg, assignments: [{ flashcardId: 5, deckId: 10, categoryIds: [20, 20] }] },
+      { folders: [], decks: [], categories: [] },
+    ];
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(json(unicodeOrg));
+    for (const payload of malformedPayloads) {
+      fetch.mockResolvedValueOnce(json(payload));
+    }
+    vi.stubGlobal('fetch', fetch);
+    const { getOrganization } = await import('./api');
+
+    await expect(getOrganization()).resolves.toEqual(unicodeOrg);
+    for (let index = 0; index < malformedPayloads.length; index += 1) {
+      await expect(getOrganization()).rejects.toThrow('Invalid organization response.');
+    }
+  });
+
+  it.each([
+    '',
+    '   ',
+    '\u00A0',
+    '\u202F',
+    '\u3000',
+    '\uFEFF',
+    ' \u00A0\uFEFF ',
+    '\t',
+    '\n',
+    '\u0085',
+    'HSK\t1',
+    'HSK\u00851',
+  ])('rejects blank and ISO control group write receipt %j with UnconfirmedWriteError', async (badName) => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(csrf('strict-token'))
+      .mockResolvedValueOnce(json({ id: 1, name: badName }, 201))
+      .mockResolvedValueOnce(json({ id: 1, name: badName }, 200))
+      .mockResolvedValueOnce(json({ id: 10, name: badName, folderId: null }, 201))
+      .mockResolvedValueOnce(json({ id: 10, name: badName, folderId: null }, 200))
+      .mockResolvedValueOnce(json({ id: 20, name: badName }, 201))
+      .mockResolvedValueOnce(json({ id: 20, name: badName }, 200));
+    vi.stubGlobal('fetch', fetch);
+    const {
+      UnconfirmedWriteError,
+      createCategory,
+      createDeck,
+      createFolder,
+      updateCategory,
+      updateDeck,
+      updateFolder,
+    } = await import('./api');
+
+    await expect(createFolder(badName)).rejects.toBeInstanceOf(UnconfirmedWriteError);
+    await expect(updateFolder(1, badName)).rejects.toBeInstanceOf(UnconfirmedWriteError);
+    await expect(createDeck(badName, null)).rejects.toBeInstanceOf(UnconfirmedWriteError);
+    await expect(updateDeck(10, badName, null)).rejects.toBeInstanceOf(UnconfirmedWriteError);
+    await expect(createCategory(badName)).rejects.toBeInstanceOf(UnconfirmedWriteError);
+    await expect(updateCategory(20, badName)).rejects.toBeInstanceOf(UnconfirmedWriteError);
+    expect(fetch).toHaveBeenCalledTimes(7);
+  });
 });

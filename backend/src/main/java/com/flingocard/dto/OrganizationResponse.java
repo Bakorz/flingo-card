@@ -6,4 +6,5 @@ public record OrganizationResponse(
         List<FolderResponse> folders,
         List<DeckResponse> decks,
         List<CategoryResponse> categories,
-        List<FlashcardAssignmentResponse> assignments) {}
+        List<FlashcardAssignmentResponse> assignments,
+        String cardSetVersion) {}

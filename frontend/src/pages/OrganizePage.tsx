@@ -16,9 +16,12 @@ import {
   updateFolder,
 } from '../services/api';
 import type { OrganizationData } from '../types/organization';
-import { buildOrganizationIndex } from '../utils/organization';
-
-type GroupKind = 'folder' | 'deck' | 'category';
+import {
+  type GroupKind,
+  buildOrganizationIndex,
+  formatGroupDisplayName,
+  isBlankGroupName,
+} from '../utils/organization';
 
 type CreateFormState = {
   name: string;
@@ -276,7 +279,7 @@ export function OrganizePage() {
     writeInFlight.current = true;
     setNotice('');
     setReloadFailed(false);
-    setCreateState(groupType, (c) => ({ ...c, pending: true, fieldErrors: {} }));
+    setCreateState(groupType, (c) => ({ ...c, pending: true, fieldErrors: {}, alert: '', needsReload: false }));
 
     try {
       let createdName = '';
@@ -305,7 +308,8 @@ export function OrganizePage() {
           ...c,
           pending: false,
           fieldErrors: error.fieldErrors,
-          alert: Object.keys(error.fieldErrors).length === 0 ? error.message : c.alert,
+          alert: Object.keys(error.fieldErrors).length === 0 ? error.message : '',
+          needsReload: false,
         }));
       } else if (error instanceof ApiError && error.code === 'NOT_FOUND') {
         setCreateState(groupType, (c) => ({
@@ -340,7 +344,7 @@ export function OrganizePage() {
       kind: 'edit',
       groupType,
       id,
-      name,
+      name: isBlankGroupName(name) ? '' : name,
       folderId: folderId === null ? '' : String(folderId),
       phase: 'ready',
       fieldErrors: {},
@@ -379,7 +383,7 @@ export function OrganizePage() {
     writeInFlight.current = true;
     setNotice('');
     setReloadFailed(false);
-    setActivePanel((current) => (current?.kind === 'edit' ? { ...current, phase: 'pending', fieldErrors: {} } : current));
+    setActivePanel((current) => (current?.kind === 'edit' ? { ...current, phase: 'pending', fieldErrors: {}, alert: '' } : current));
 
     try {
       let savedName = '';
@@ -410,7 +414,7 @@ export function OrganizePage() {
           ...current,
           phase: 'ready',
           fieldErrors: error.fieldErrors,
-          alert: Object.keys(error.fieldErrors).length === 0 ? error.message : current.alert,
+          alert: Object.keys(error.fieldErrors).length === 0 ? error.message : '',
         } : current));
       } else if (error instanceof ApiError && error.code === 'NOT_FOUND') {
         setActivePanel((current) => (current?.kind === 'edit' ? {
@@ -572,6 +576,8 @@ export function OrganizePage() {
               <ul className="organize-list" role="list">
                 {orgData.folders.map((folder) => {
                   const key = panelKey('folder', folder.id);
+                  const displayName = formatGroupDisplayName('folder', folder);
+                  const blankName = isBlankGroupName(folder.name);
                   const deckCount = index.folderDeckCounts.get(folder.id) ?? 0;
                   const cardCount = index.folderCardCounts.get(folder.id) ?? 0;
                   const editing = activePanel?.kind === 'edit' && activePanel.groupType === 'folder' && activePanel.id === folder.id;
@@ -584,7 +590,10 @@ export function OrganizePage() {
                     <li key={key} className="organize-row">
                       <div className="organize-row-main">
                         <div className="organize-row-info">
-                          <span id={nameId} className="group-name">{folder.name}</span>
+                          <span id={nameId} className="group-name">{displayName}</span>
+                          {blankName && (
+                            <span className="group-repair-hint">Needs a name. Choose Rename to set one.</span>
+                          )}
                           <span className="group-meta">
                             {`${deckCount} ${deckCount === 1 ? 'deck' : 'decks'} · ${cardCount} ${cardCount === 1 ? 'card' : 'cards'}`}
                           </span>
@@ -671,7 +680,7 @@ export function OrganizePage() {
                       {deleting && activePanel.kind === 'delete' && (
                         <div className="delete-confirmation" role="group" aria-labelledby={`${baseId}-del-folder-${folder.id}-title`}>
                           <h3 id={`${baseId}-del-folder-${folder.id}-title`}>
-                            Delete <span className="group-name">{folder.name}</span>?
+                            Delete <span className="group-name">{displayName}</span>?
                           </h3>
                           <p>{deleteConsequenceText('folder', deckCount, cardCount)}</p>
                           {activePanel.alert && <p className="delete-error" role="alert">{activePanel.alert}</p>}
@@ -692,7 +701,7 @@ export function OrganizePage() {
                                 type="button"
                                 className="btn btn-danger action"
                                 aria-disabled={activePanel.phase === 'pending' || undefined}
-                                onClick={() => void confirmDelete('folder', folder.id, folder.name)}
+                                onClick={() => void confirmDelete('folder', folder.id, displayName)}
                               >{activePanel.phase === 'pending' ? 'Deleting…' : deleteButtonLabel('folder')}</button>
                             )}
                           </div>
@@ -767,7 +776,7 @@ export function OrganizePage() {
                 >
                   <option value="">No folder</option>
                   {orgData.folders.map((folder) => (
-                    <option key={folder.id} value={String(folder.id)}>{folder.name}</option>
+                    <option key={folder.id} value={String(folder.id)}>{formatGroupDisplayName('folder', folder)}</option>
                   ))}
                 </select>
                 {deckCreate.fieldErrors.folderId && (
@@ -785,8 +794,11 @@ export function OrganizePage() {
               <ul className="organize-list" role="list">
                 {orgData.decks.map((deck) => {
                   const key = panelKey('deck', deck.id);
+                  const displayName = formatGroupDisplayName('deck', deck);
+                  const blankName = isBlankGroupName(deck.name);
                   const cardCount = index.deckCardCounts.get(deck.id) ?? 0;
                   const parentFolder = deck.folderId !== null ? index.foldersById.get(deck.folderId) : undefined;
+                  const parentFolderName = parentFolder ? formatGroupDisplayName('folder', parentFolder) : undefined;
                   const editing = activePanel?.kind === 'edit' && activePanel.groupType === 'deck' && activePanel.id === deck.id;
                   const deleting = activePanel?.kind === 'delete' && activePanel.groupType === 'deck' && activePanel.id === deck.id;
                   const nameId = `${baseId}-deck-${deck.id}-name`;
@@ -797,9 +809,12 @@ export function OrganizePage() {
                     <li key={key} className="organize-row">
                       <div className="organize-row-main">
                         <div className="organize-row-info">
-                          <span id={nameId} className="group-name">{deck.name}</span>
+                          <span id={nameId} className="group-name">{displayName}</span>
+                          {blankName && (
+                            <span className="group-repair-hint">Needs a name. Choose Edit to set one.</span>
+                          )}
                           <span className="group-meta group-name">
-                            {`${parentFolder ? `In ${parentFolder.name}` : 'Top level'} · ${cardCount} ${cardCount === 1 ? 'card' : 'cards'}`}
+                            {`${parentFolderName ? `In ${parentFolderName}` : 'Top level'} · ${cardCount} ${cardCount === 1 ? 'card' : 'cards'}`}
                           </span>
                         </div>
                         <div className="organize-row-actions">
@@ -879,7 +894,7 @@ export function OrganizePage() {
                             >
                               <option value="">No folder</option>
                               {orgData.folders.map((folder) => (
-                                <option key={folder.id} value={String(folder.id)}>{folder.name}</option>
+                                <option key={folder.id} value={String(folder.id)}>{formatGroupDisplayName('folder', folder)}</option>
                               ))}
                             </select>
                           </div>
@@ -906,7 +921,7 @@ export function OrganizePage() {
                       {deleting && activePanel.kind === 'delete' && (
                         <div className="delete-confirmation" role="group" aria-labelledby={`${baseId}-del-deck-${deck.id}-title`}>
                           <h3 id={`${baseId}-del-deck-${deck.id}-title`}>
-                            Delete <span className="group-name">{deck.name}</span>?
+                            Delete <span className="group-name">{displayName}</span>?
                           </h3>
                           <p>{deleteConsequenceText('deck', 0, cardCount)}</p>
                           {activePanel.alert && <p className="delete-error" role="alert">{activePanel.alert}</p>}
@@ -927,7 +942,7 @@ export function OrganizePage() {
                                 type="button"
                                 className="btn btn-danger action"
                                 aria-disabled={activePanel.phase === 'pending' || undefined}
-                                onClick={() => void confirmDelete('deck', deck.id, deck.name)}
+                                onClick={() => void confirmDelete('deck', deck.id, displayName)}
                               >{activePanel.phase === 'pending' ? 'Deleting…' : deleteButtonLabel('deck')}</button>
                             )}
                           </div>
@@ -994,6 +1009,8 @@ export function OrganizePage() {
               <ul className="organize-list" role="list">
                 {orgData.categories.map((category) => {
                   const key = panelKey('category', category.id);
+                  const displayName = formatGroupDisplayName('category', category);
+                  const blankName = isBlankGroupName(category.name);
                   const cardCount = index.categoryCardCounts.get(category.id) ?? 0;
                   const editing = activePanel?.kind === 'edit' && activePanel.groupType === 'category' && activePanel.id === category.id;
                   const deleting = activePanel?.kind === 'delete' && activePanel.groupType === 'category' && activePanel.id === category.id;
@@ -1005,7 +1022,10 @@ export function OrganizePage() {
                     <li key={key} className="organize-row">
                       <div className="organize-row-main">
                         <div className="organize-row-info">
-                          <span id={nameId} className="group-name">{category.name}</span>
+                          <span id={nameId} className="group-name">{displayName}</span>
+                          {blankName && (
+                            <span className="group-repair-hint">Needs a name. Choose Rename to set one.</span>
+                          )}
                           <span className="group-meta">{`${cardCount} ${cardCount === 1 ? 'card' : 'cards'}`}</span>
                         </div>
                         <div className="organize-row-actions">
@@ -1090,7 +1110,7 @@ export function OrganizePage() {
                       {deleting && activePanel.kind === 'delete' && (
                         <div className="delete-confirmation" role="group" aria-labelledby={`${baseId}-del-cat-${category.id}-title`}>
                           <h3 id={`${baseId}-del-cat-${category.id}-title`}>
-                            Delete <span className="group-name">{category.name}</span>?
+                            Delete <span className="group-name">{displayName}</span>?
                           </h3>
                           <p>{deleteConsequenceText('category', 0, cardCount)}</p>
                           {activePanel.alert && <p className="delete-error" role="alert">{activePanel.alert}</p>}
@@ -1111,7 +1131,7 @@ export function OrganizePage() {
                                 type="button"
                                 className="btn btn-danger action"
                                 aria-disabled={activePanel.phase === 'pending' || undefined}
-                                onClick={() => void confirmDelete('category', category.id, category.name)}
+                                onClick={() => void confirmDelete('category', category.id, displayName)}
                               >{activePanel.phase === 'pending' ? 'Deleting…' : deleteButtonLabel('category')}</button>
                             )}
                           </div>

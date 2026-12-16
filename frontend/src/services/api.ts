@@ -13,6 +13,7 @@ import type {
   Folder,
   OrganizationData,
 } from '../types/organization';
+import { isReadableGroupName, isValidGroupName } from '../utils/organization';
 
 type CsrfToken = { headerName: string; token: string };
 let csrfBootstrap: Promise<CsrfToken> | undefined;
@@ -86,18 +87,33 @@ function isCreatedCard(value: unknown): value is Flashcard {
 }
 
 function isFolder(value: unknown): value is Folder {
-  return isRecord(value) && isPositiveSafeInt(value.id) && isNonBlankText(value.name);
+  return isRecord(value) && isPositiveSafeInt(value.id) && isValidGroupName(value.name);
 }
 
 function isDeck(value: unknown): value is Deck {
   return isRecord(value)
     && isPositiveSafeInt(value.id)
-    && isNonBlankText(value.name)
+    && isValidGroupName(value.name)
     && (value.folderId === null || isPositiveSafeInt(value.folderId));
 }
 
 function isCategory(value: unknown): value is Category {
-  return isRecord(value) && isPositiveSafeInt(value.id) && isNonBlankText(value.name);
+  return isRecord(value) && isPositiveSafeInt(value.id) && isValidGroupName(value.name);
+}
+
+function isReadableFolder(value: unknown): value is Folder {
+  return isRecord(value) && isPositiveSafeInt(value.id) && isReadableGroupName(value.name);
+}
+
+function isReadableDeck(value: unknown): value is Deck {
+  return isRecord(value)
+    && isPositiveSafeInt(value.id)
+    && isReadableGroupName(value.name)
+    && (value.folderId === null || isPositiveSafeInt(value.folderId));
+}
+
+function isReadableCategory(value: unknown): value is Category {
+  return isRecord(value) && isPositiveSafeInt(value.id) && isReadableGroupName(value.name);
 }
 
 function isAssignment(value: unknown): value is FlashcardAssignment {
@@ -109,11 +125,17 @@ function isAssignment(value: unknown): value is FlashcardAssignment {
     && new Set(value.categoryIds).size === value.categoryIds.length;
 }
 
+function hasReadableCardSetVersion(value: Record<string, unknown>): boolean {
+  return value.cardSetVersion === undefined
+    || (typeof value.cardSetVersion === 'string' && /^[0-9a-f]{64}$/.test(value.cardSetVersion));
+}
+
 function isOrganizationData(value: unknown): value is OrganizationData {
   return isRecord(value)
-    && Array.isArray(value.folders) && value.folders.every(isFolder)
-    && Array.isArray(value.decks) && value.decks.every(isDeck)
-    && Array.isArray(value.categories) && value.categories.every(isCategory)
+    && hasReadableCardSetVersion(value)
+    && Array.isArray(value.folders) && value.folders.every(isReadableFolder)
+    && Array.isArray(value.decks) && value.decks.every(isReadableDeck)
+    && Array.isArray(value.categories) && value.categories.every(isReadableCategory)
     && Array.isArray(value.assignments) && value.assignments.every(isAssignment);
 }
 
@@ -218,7 +240,13 @@ async function csrfToken() {
 export function listFlashcards(signal?: AbortSignal, query = '') {
   const params = new URLSearchParams();
   if (query) params.set('q', query);
-  return request<FlashcardList>(query ? `/api/flashcards?${params}` : '/api/flashcards', { signal });
+  return request<FlashcardList>(query ? `/api/flashcards?${params}` : '/api/flashcards', { signal }, async (response) => {
+    const data = await readResponse<FlashcardList>(response);
+    if (!isRecord(data) || !hasReadableCardSetVersion(data)) {
+      throw new Error('Invalid collection response.');
+    }
+    return data;
+  });
 }
 
 function flashcardPath(id: string | number): `/api/flashcards/${string}` {
