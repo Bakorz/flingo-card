@@ -20,7 +20,8 @@ The MVP is complete when that journey works with one local collection, without a
 | Sprint 2 — shipped | Optional AI suggestions from a word, topic, or request. Review up to five, edit or exclude drafts, and save the selection together. No automatic saves or edits to existing cards. |
 | Sprint 2.1 — shipped | Stabilization: only a deliberate Save adds a batch, uncertain or malformed save responses are reported as unconfirmed, and stalled provider response bodies report a timeout. Existing fields, routes, provider, and atomic saving are unchanged. |
 | Sprint 3 — shipped | Organize saved cards into decks, group decks in folders, label cards with categories, and browse or study one group offline. |
-| Out of scope for Sprint 3 | Nested folders, cards shared across decks, bulk organization, assignment during manual creation or AI review, saved prompts and drafts, automatic duplicate removal, provider switching, accounts, other languages, quizzes, audio, spaced repetition, streaks, and analytics. |
+| [Sprint 3.1 — planned](Sprint.md#sprint-31-backlog) | Stabilize US-16–US-18: reject blank group names and recover existing ones without losing links, refuse malformed assignments without changing cards, and refresh counts and results together after saving. No new organization features. |
+| Out of scope for Sprint 3 and 3.1 | Nested folders, cards shared across decks, bulk organization, assignment during manual creation or AI review, saved prompts and drafts, automatic duplicate removal, provider switching, accounts, other languages, quizzes, audio, spaced repetition, streaks, and analytics. |
 
 ### Sprint 3 stories
 
