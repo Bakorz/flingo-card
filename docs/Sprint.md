@@ -1,6 +1,205 @@
-# FlingoCard — Sprint 1 plan
+# FlingoCard — Sprint 2.1 stabilization
 
-**Status:** Planned, not started · **Timebox:** 5–7 development days · **Team:** One developer
+**Status:** Complete; A23–A30 verified · **Estimate:** 3 development days for one developer · **Previous releases:** [Sprint 2](#sprint-2-record) · [Sprint 1](#sprint-1-record)
+
+**Goal:** Only a deliberate Save action can add cards. If the response is uncertain, the learner can check the collection without losing edits or being told to save again. A stalled AI response should be reported as a timeout, not an outage.
+
+The Sprint 2 review reproduced three defects despite a passing baseline of 163 backend unit/API tests, 10 PostgreSQL integration tests, 65 frontend tests, and a production build. These are baseline results, **not** Sprint 2.1 verification. Each defect was reproduced with a failing regression before its fix; the new-run evidence is recorded under [Sprint 2.1 verification](#sprint-21-verification).
+
+## Stabilization backlog
+
+| ID | Priority | Work | Existing requirement | Acceptance |
+| --- | --- | --- | --- | --- |
+| FIX-01 | High | Prevent Enter in an editor from saving the selection | US-12, US-13 · A21 | A23, A24 |
+| FIX-02 | High | Distinguish confirmed, rejected, and unconfirmed batch saves | US-13, US-14 · A17–A20 | A25, A26, A27 |
+| FIX-03 | Medium | Classify a timeout after response headers correctly | US-11, US-14 · A15 | A28 |
+| DOC-01 | Required for handoff | Reconcile release status and recovery instructions | Sprint 2 record | A29 |
+| REL-01 | Required for handoff | Run offline regressions and inventory untracked application files | Both releases | A30 |
+
+**Scope:** Keep the existing seven fields, 1–5 card limit, atomic transaction, provider, and routes. No migration, redesign, persisted drafts, automatic retries, or new AI features. Use `fake-ai`, loopback HTTP fixtures, and disposable PostgreSQL only. The one approved live A22 call was completed in Sprint 2; do not repeat it.
+
+## Stabilization schedule
+
+### Day 1 — Protect explicit approval
+
+- [x] **FIX-01:** Reproduce Enter in an unchecked draft while another draft is selected. Count outgoing batch POSTs, not just visible changes. Cover both checked and unchecked editors in [GenerateDrafts.test.tsx](../frontend/src/GenerateDrafts.test.tsx).
+- [x] Scope the fix to [draft review](../frontend/src/pages/GenerateFlashcardsPage.tsx). Keep normal keyboard activation on Save, multiline editing, Chinese input composition, and manual create/edit intact. Verify A23–A24 in Chromium.
+
+### Day 2 — Make save results trustworthy
+
+- [x] **FIX-02:** Add response-contract cases in [api.test.ts](../frontend/src/services/api.test.ts). In the [API client](../frontend/src/services/api.ts), require `201` and a valid batch receipt: one created card per submitted item, with distinct server IDs. Never infer success from the requested count. Preserve bodyless `204` for DELETE.
+- [x] Test the [review screen](../frontend/src/pages/GenerateFlashcardsPage.tsx) against A25–A27. Keep the selection and edits on failure. Replace “Nothing saved yet” with an unconfirmed status when appropriate. Keep **Check collection** available in a new tab; never replay the POST automatically.
+
+### Day 3 — Correct timeouts and verify the release
+
+- [x] **FIX-03:** Extend [DeepSeekDraftProviderTest.java](../backend/src/test/java/com/flingocard/DeepSeekDraftProviderTest.java) with a loopback server that flushes `200` headers and one byte, then stalls past a short test deadline. Correct the [provider adapter](../backend/src/main/java/com/flingocard/service/DeepSeekDraftProvider.java) without reclassifying unrelated network failures. Verify A28.
+- [x] **DOC-01:** Update the [PRD](PRD.md), [design](Design.md), [architecture](Architecture.md), [contributor guide](Agents.md), [index](README.md), and [startup guide](../README.md) to match verified behavior. Preserve the original release evidence. Check A29.
+- [x] **REL-01:** Run the full offline suites and build, repeat the affected browser flows, and prepare the Git handoff in A30. Record actual results, skips, and remaining risks below.
+
+## Stabilization acceptance checks
+
+Use the [Sprint 2 lunch fixture](#sprint-2-acceptance-checks) with drafts 1 and 3 checked and draft 2 unchecked. Reset between scenarios. Inject malformed responses in the test harness, not in the production API.
+
+| ID | What to try | Pass condition |
+| --- | --- | --- |
+| A23 | Press Enter in Hanzi, Pinyin, and meaning on drafts 2 and 3. Commit a Chinese IME candidate and press Enter in Notes. | Zero batch requests and no navigation. Composition completes, Notes accepts a newline, and edits and selection remain. |
+| A24 | Activate the focused Save button with Enter, Space, and pointer in separate runs. Double-activate while pending, then try with no selection. | Each deliberate save sends exactly one request containing drafts 1 and 3 only. No duplicate while pending; no request with zero selected. |
+| A25 | Drop the connection after sending the batch. Separately simulate `204`, unexpected `200`, or `201` with unreadable JSON, missing/empty items, wrong count, missing IDs, or duplicate IDs. | Stay in review. Say the save could not be confirmed; never claim success, “Nothing saved yet,” or “No cards were added.” Keep edits and offer **Check collection** without another write. |
+| A26 | Return an indexed `400` for `items[1].pronunciation`, then test `403` and a known rollback on the second insert. | Open and focus draft 3 for the field error. Keep edits and selection. Confirm no partial rows. Refresh CSRF only on the next deliberate attempt. |
+| A27 | Return a valid `201` for one card and for two. Fail the collection read after one success, then retry the read. | Announce the confirmed count with correct singular/plural wording. Show the unfiltered collection. Only the read is retried; no duplicate cards. |
+| A28 | Delay headers, then separately stall the body after its first byte. Compare a fast response, refused connection, and `429`. | Both timeouts produce `504 AI_TIMEOUT`. Controls remain success, `503 AI_UNAVAILABLE`, and `429 AI_RATE_LIMITED`. No retries or prompt/key leakage. A subsequent valid request can proceed after the timeout. |
+| A29 | Check release labels, local links, approval wording, and recovery instructions across the documentation. | Sprint 2 is described as implemented. Sprint 2.1 status reflects evidence. No instruction implies permission to repeat the live smoke test. |
+| A30 | Run the release checks below and inspect `git status --short` plus the proposed file list. | Record test/build results and browser evidence. Account for all source, configuration templates, wrappers, and documentation. Exclude secrets, local tooling, dependencies, and build output. |
+
+## Stabilization definition of done
+
+- [x] A23–A30 pass. Record each defect's failing reproduction and passing regression; do not use the previous release's test counts as proof.
+- [x] Run `./mvnw verify` in `backend/` with no live key, including PostgreSQL rollback, then `npm test` and `npm run build` in `frontend/`. Confirm existing manual CRUD, search, and Study still work with AI disabled.
+- [x] Repeat the review and recovery checks with `fake-ai` at 320 px, desktop width, and 200% zoom. Verify keyboard focus, visible feedback, request counts, and no external provider traffic.
+- [x] Check Markdown links and `git diff --check`. Review untracked files separately: the current Git history contains documentation but not the application. Prepare a proposed commit list for the owner. **Committing or pushing requires separate instruction.**
+
+## Sprint 2.1 verification
+
+**Status:** Complete; A23–A30 pass. All evidence in this section was produced for Sprint 2.1 after the fixes. The prior release records below are historical evidence, not Sprint 2.1 results.
+
+### Defect reproductions and fixes
+
+- **FIX-01:** The pre-fix frontend regression observed **six** unintended batch POSTs from pressing Enter in Hanzi, Pinyin, and meaning across a checked and an unchecked draft. The fixed [review region](../frontend/src/pages/GenerateFlashcardsPage.tsx) keeps draft controls outside the Save-only native form. Chromium now sends zero batch requests from editor Enter, preserves edits and selection, completes synthetic Chinese IME composition, accepts a newline in Notes, and saves once only when the focused Save button is activated by Enter, Space, or pointer. Repeat activation while pending sends no second request.
+- **FIX-02:** The pre-fix API tests accepted bodyless `204`, unexpected `200`, and malformed `201` receipts; the review also showed “Nothing saved yet” beside the unconfirmed alert. The [API client](../frontend/src/services/api.ts) now requires `201` with exactly one valid created card per submitted item and distinct safe positive server IDs. Known `400` validation/invalid-request, `403` CSRF, `500 INTERNAL_ERROR`, and `503 DATABASE_UNAVAILABLE` refusals stay distinct; lost, unexpected, or malformed responses become unconfirmed. The review keeps edits and selection, displays **Save not confirmed**, offers **Check collection** in a new tab, and never replays the POST. Route-stub cases covered `204`, unexpected `200`, unreadable/missing/empty/wrong-count/missing-ID/duplicate-ID `201`, and a `307` redirect. Real disposable-PostgreSQL checks covered an actual committed response dropped after `201` and an actual second-insert failure that rolled back the whole batch.
+- **FIX-03:** Before the fix, the loopback server that flushed `200` headers and one byte then stalled beyond the test deadline produced `503 AI_UNAVAILABLE` instead of `504 AI_TIMEOUT`. The [provider adapter](../backend/src/main/java/com/flingocard/service/DeepSeekDraftProvider.java) now applies one cancellable deadline from request start through the complete response body. Loopback tests cover delayed headers, a one-byte stall, slow trickle, socket close, refused connection, mid-body reset, `429`, the 256 KiB response cap, no retries, no prompt/key leakage, and a later successful generation.
+
+### Acceptance results
+
+| Check | Result |
+| --- | --- |
+| A23 | **Pass.** Chromium at desktop, 320 px, and native 200% zoom: Enter in Hanzi, Pinyin, and meaning on drafts 2 and 3 sent zero batch POSTs; edits/selection remained; synthetic Chromium IME composition completed; Notes accepted a newline. |
+| A24 | **Pass.** Enter, Space, and pointer each saved exactly one batch with drafts 1 and 3 after an edit; double activation while pending sent no duplicate; zero selection exposed disabled Save and sent no request. |
+| A25 | **Pass.** A real committed batch with its response aborted stayed in review as unconfirmed with both cards present in PostgreSQL; edits remained and **Check collection** opened the collection in a separate tab. Route-stub `204`, unexpected `200`, unreadable/missing/empty/wrong-count/missing-ID/duplicate-ID `201`, and `307` stayed unconfirmed with no success or “Nothing saved yet” claim and no replay. |
+| A26 | **Pass.** Real `400` for `items[1].pronunciation` opened and focused draft 3 Pinyin, retaining edits and selection; a real trigger failure on the second insert returned a known `500` and rolled back the first insert. Browser `403` refreshed CSRF only on the next deliberate Save; no automatic POST. |
+| A27 | **Pass.** Confirmed `201` saves for one and two cards announced the correct singular/plural count, showed the unfiltered collection, and cleared the prior search. When the list read failed after a confirmed save, only the GET was retried; no duplicate POST. |
+| A28 | **Pass.** Offline provider tests returned `504 AI_TIMEOUT` for delayed headers, a stalled body after its first byte, and a slow trickle. A fast response remained successful, a refused connection and mid-body reset remained `503 AI_UNAVAILABLE`, and `429` remained rate-limited. No retries or prompt/key leakage; the next valid generation succeeded. |
+| A29 | **Pass.** Release labels, recovery copy, and approval wording were reconciled across [PRD](PRD.md), [Design](Design.md), [Architecture](Architecture.md), [Agents](Agents.md), [documentation index](README.md), and [startup guide](../README.md). The local link audit found **120** valid links/anchors across seven Markdown documents. The Sprint 1 and Sprint 2 records are unchanged (SHA-256 prefix `6b48b050a046`), and the consumed `A22` approval is not presented as permission to repeat the live test. |
+| A30 | **Pass.** Full offline suites/build and browser checks are recorded below. The proposed handoff is **83 paths**: 6 modified tracked documentation files plus 77 untracked files (47 backend, 25 frontend, 3 root, 1 database initialization script, 1 Compose file). This accounts for the Maven wrapper, package lock, configuration templates, and documentation. `.env`, `.local/`, dependencies, build output, coverage, and editor files are ignored; no common credential pattern was found in candidate files. Nothing is staged, committed, or pushed. |
+
+### Release checks
+
+- **Backend:** `./mvnw -B -ntp -o verify` (JDK 21, live provider settings unset) passed **167 Surefire tests** (`DraftResponseParserTest` 63, `DeepSeekDraftProviderTest` 36, `FlashcardApiTest` 31, `AiApiTest` 20, `AiGenerationServiceTest` 16, `FlashcardRequestTest` 1) and **10 Failsafe Testcontainers tests** (`FlashcardPostgresIT` 6, `BatchFlashcardPostgresIT` 3, `AiPostgresIT` 1) against disposable PostgreSQL 17.12 with zero failures, errors, or skips. This includes rollback, CSRF, indexed validation, loopback timeout/control cases, and no-write generation checks.
+- **Frontend:** `npm test` passed **90 Vitest tests across 4 files** (`GenerateDrafts.test.tsx` 27, `api.test.ts` 33, `SprintFlows.test.tsx` 20, `App.test.tsx` 10), and `npm run build` passed TypeScript checking and the Vite production build, with zero failures or skips.
+- **Manual regression (A1–A11):** Chromium against the final backend JAR and disposable PostgreSQL with AI disabled passed manual CRUD, validation, persistence across an actual Compose container recreation with the named volume retained, search/URL/history, Study reveal/navigation/shuffle, and keyboard-only create/edit/study/delete. Checks covered 320 px, desktop width, and native Chromium 200% zoom, with zero external app HTTP(S) or WebSocket requests and zero page errors.
+- **Real `fake-ai` browser integration:** Actual Spring `fake-ai` generation and disposable PostgreSQL were exercised with the built frontend at 320×720, desktop 1280×900, and native Chromium 200% zoom (CSS width 1280→640, DPR 1→2, `visualViewport.scale` 1). Each mode passed real generation/edit/review, Enter-safe Notes, keyboard Save, `201` confirmation and unfiltered reload persistence, a real second-insert rollback keeping the review, an actual committed response dropped after `201` remaining unconfirmed with **Check collection** in an isolated tab, exactly one POST per deliberate attempt, and zero horizontal overflow. Because six synthetic generations run across three modes, only the disposable harness raised the in-memory test quota to 20; no application setting or default changed. No external provider traffic, page errors, automatic replays, or submitted prompt/trigger text in the tested backend log were observed.
+- **Synthetic failure matrix:** **78/78** Chromium checks passed for A23–A27 across desktop, 320 px, and native 200% zoom. This route-stubbed matrix independently covered the failure outcomes and accessibility live regions (Chromium AX tree), including synthetic IME composition via CDP. Its simulated rollback is a UI check; durable rollback and committed-response loss were verified separately against PostgreSQL. A Chromium-native zoom assertion confirmed the layout width halved and `visualViewport.scale` stayed `1`.
+- **Handoff audit:** `git diff --check` passed for tracked edits; all untracked candidates passed whitespace checks (the upstream Windows Maven wrapper keeps its native CRLF line endings). Candidate files and ignored-path checks were re-run after the documentation reconciliation. The application remains untracked in Git as it was at the start; **no commit or push was made.**
+
+**Remaining limitations:** No live DeepSeek request was made in Sprint 2.1; the single approved `A22` request remains a Sprint 2 record. Provider timeout behavior was verified with loopback HTTP fixtures. Chinese IME verification used Chromium DevTools synthetic composition events rather than a physical desktop IME. Accessibility checks used the Chromium accessibility tree rather than a spoken screen-reader session, and zoom was verified in headless Chromium at native page zoom plus the 320 px viewport rather than on a physical phone.
+
+---
+
+## Sprint 2 record
+
+**Status:** Complete; Days 1–7 verified · **Estimate:** 7 development days · **Team:** One developer · [Sprint 1 record](#sprint-1-record)
+
+**Goal:** Ask for Mandarin vocabulary, review up to five editable drafts, and save only the selected cards. A single save adds the entire selection or none of it. Generating, editing, deselecting, and discarding drafts never change the collection.
+
+[Product stories](PRD.md#sprint-2-stories) · [Review flow](Design.md#sprint-2-draft-review) · [API contract](Architecture.md#sprint-2-contract) · [Contributor guide](Agents.md) · [Acceptance checks](#sprint-2-acceptance-checks)
+
+## Day 1 decisions
+
+**Confirmed for Sprint 2:** Review batches of **1–5** drafts, allow edits and deselection, and save the selected cards in one transaction. Keep manual creation, search, and Study independent of AI.
+
+| Decision | Starting point | Decision record |
+| --- | --- | --- |
+| Provider and model | Compare a local model with a hosted API for beginner Mandarin, tone marks, structured output, setup, and latency. Choose one, not both. | Locked: Hosted DeepSeek API (`https://api.deepseek.com/chat/completions`), model `deepseek-flash` via Spring `RestClient` (no third-party SDK), `response_format: {"type":"json_object"}`, `thinking: {"type":"disabled"}`. Disabled by default (`FLINGOCARD_AI_ENABLED=false` + `DEEPSEEK_API_KEY`); deterministic fake via Spring profile `fake-ai`. |
+| Privacy and consent | Name who processes the prompt, where, and under what retention terms. Approve the exact notice shown before sending. Never attach collection data. | Locked: Inline notice above **Generate drafts** (clicking **Generate drafts** is explicit consent, no extra checkbox). Provider: `"DeepSeek"`. Exact notice: "Your prompt and FlingoCard's generation instructions are sent to DeepSeek (api.deepseek.com, servers in China). Your saved flashcards and search history are never sent. DeepSeek may retain or use API inputs under its Open Platform terms, and each request uses your configured prepaid API balance. Avoid entering personal or sensitive information." |
+| Usage and cost | Propose 500 characters per prompt, one generation at a time, five requests per minute, a 30-second deadline and no automatic retries. Set an output budget, spending ceiling and enforcement for the chosen model, or record why billing does not apply. | Locked: 500-char trimmed prompt max (invalid 400s do not consume quota), 1 concurrent generation (overlap fails fast with `429`), 5 requests per rolling 60s in memory (valid provider-bound calls only), 30s deadline (10s connect / 30s read), 0 retries, `max_tokens: 2000`. Hard spending ceiling enforced via DeepSeek's prepaid balance (recommended small top-up, e.g., $5). |
+| Incomplete output | Propose accepting fewer **complete** drafts than requested. Reject an empty, malformed, oversized, or partly invalid batch without truncating it. Optional fields may be absent. | Locked: Strict whole-reply validation on `{"drafts":[...]}`. Accept 1–5 complete valid drafts even if fewer than requested (optional fields may be absent/null/blank -> `null`). Reject the entire reply with `502 AI_INVALID_RESPONSE` on invalid JSON, wrong types, extra fields, 0 or >5 drafts, `null` drafts, missing required fields, overlong values, or truncated (`finish_reason=length`) / refusal replies. |
+
+**Live smoke test (`A22`):** The single approved synthetic request to `deepseek-flash` was completed on Day 7. That approval does not extend to new requests. Generation remains disabled by default; automated tests use fakes and local HTTP fixtures.
+
+## Sprint 2 backlog
+
+All five stories are required. The **17 story points** measure relative effort, not hours. Defer prompt history, saved drafts, regeneration of individual cards, duplicate detection, and provider switching. Do not cut review, validation, rollback, or offline operation to meet the estimate.
+
+| Story | Deliverable | Points | Depends on | Acceptance checks |
+| --- | --- | ---: | --- | --- |
+| US-10 | Make AI optional and explain what will be sent | 2 | Day 1 decisions | A12, A13 |
+| US-11 | Generate 1–5 unsaved Mandarin drafts | 5 | US-10 | A13, A14, A15, A20, A22 |
+| US-12 | Review, correct, deselect, or discard drafts | 3 | US-11 response contract | A16, A17, A21 |
+| US-13 | Save only the selection, all or nothing | 5 | US-12, existing US-01 validation | A17, A18, A19, A20, A21 |
+| US-14 | Recover from generation and save failures without automatic retries | 2 | US-11, US-13 | A12, A15, A19, A20, A22 |
+
+## Sprint 2 implementation order
+
+### Day 1 — Decide and prepare fixtures
+
+- [x] Resolve the [decision table](#day-1-decisions) with the owner. Update the PRD, design copy, and API limits together. Record any permission for a live smoke test separately.
+- [x] Define a deterministic fake provider activated exclusively via the `fake-ai` Spring profile (`@Profile("fake-ai")`) with single, mixed optional fields, five-card, malformed, slow, and rate-limited responses. Use only synthetic data.
+
+### Day 2 — Optional access and request boundary
+
+- [x] **US-10:** Add disabled-by-default backend configuration (`FLINGOCARD_AI_ENABLED=false`, `DEEPSEEK_API_KEY`) and `GET /api/ai/status` with `Cache-Control: no-store`. Missing or blank configuration must not break startup or require a provider call.
+- [x] **US-11:** Define `POST /api/ai/generate` with `Cache-Control: no-store`, prompt validation, Cookie CSRF, and the `fake-ai` provider. Test that invalid requests never reach a provider, consume rate-limit quota, or touch the repository. Run the API portions of A12–A14.
+
+### Day 3 — Generate without saving
+
+- [x] **US-11:** Connect DeepSeek (`https://api.deepseek.com/chat/completions`, `deepseek-flash`) behind the Java interface using Spring `RestClient` (`response_format: {"type":"json_object"}`, `thinking: {"type":"disabled"}`, `max_tokens: 2000`). Apply the 1-concurrent / 5-per-minute limits and 30-second deadline (`10s` connect / `30s` read, `0` retries), accept only the seven card fields, and validate the whole response before returning drafts.
+- [x] **US-14:** Map provider failures (`401`/`402`/`403`/`5xx`/unreachable → `503 AI_UNAVAILABLE`, `429` → `429 AI_RATE_LIMITED`, timeout → `504 AI_TIMEOUT`, refusal/truncation/malformed → `502 AI_INVALID_RESPONSE`) to safe `ApiError` responses. Test outbound data, logs, timeouts, bad output, and no retries (A13–A15). No provider secrets in React.
+
+**Days 1–3 verification:** Backend verification (`./mvnw verify` in `backend/`) passed completely offline without a real `DEEPSEEK_API_KEY`: 148 Surefire unit/MockMvc/mock-HTTP tests (`DraftResponseParserTest`: 63, `DeepSeekDraftProviderTest`: 32, `AiApiTest`: 20, `AiGenerationServiceTest`: 16, `FlashcardApiTest`: 16, `FlashcardRequestTest`: 1) and 7 Failsafe Testcontainers (`postgres:17`) integration tests (`FlashcardPostgresIT`: 6, `AiPostgresIT`: 1) passed with zero failures, errors, or skipped tests, covering the API portions of A12–A15 alongside Sprint 1 backend behavior. Browser UI flows (Days 4–6), atomic batch saves (Day 5), and live smoke test `A22` (Day 7) remain pending.
+
+### Day 4 — Prompt and review
+
+- [x] **US-10, US-11:** Add the secondary collection action and `/flashcards/generate` with disclosure, prompt, pending state, and manual fallback. Prevent duplicate requests, ignore late replies after leaving, and run A12–A15 in the browser.
+- [x] **US-12:** Reuse the editor fields for every draft. Keep values and selections in memory, announce the count, and support discard without a write. Exercise A16 and the review portion of A21.
+
+### Day 5 — Atomic batch creation
+
+- [x] **US-13:** Add `POST /api/flashcards/batch` for 1–5 selected cards. Reuse `FlashcardRequest`, return indexed field errors, and insert in one service transaction. Do not loop over the single-card HTTP endpoint.
+- [x] Verify the API portions of A17–A19 with MockMvc and Testcontainers, including a failure after the first insert. Confirm no new draft table or change to existing rows.
+
+**Days 4–5 verification:** Backend (`./mvnw verify` in `backend/`) and frontend (`npm test && npm run build` in `frontend/`) verification passed completely offline without a real `DEEPSEEK_API_KEY`: 163 Surefire unit/MockMvc/mock-HTTP tests (`DraftResponseParserTest`: 63, `DeepSeekDraftProviderTest`: 32, `FlashcardApiTest`: 31, `AiApiTest`: 20, `AiGenerationServiceTest`: 16, `FlashcardRequestTest`: 1), 10 Failsafe Testcontainers (`postgres:17`) integration tests (`FlashcardPostgresIT`: 6, `BatchFlashcardPostgresIT`: 3 including trigger rollback on insert #2, `AiPostgresIT`: 1), 56 Vitest + React Testing Library tests (`SprintFlows.test.tsx`: 20, `GenerateDrafts.test.tsx`: 18, `App.test.tsx`: 10, `api.test.ts`: 8), and `tsc --noEmit && vite build` all passed with zero failures or skipped checks. These cover the automated frontend/jsdom flows for A12–A16 + review A21 and the backend API portions of A17–A19; Day 6 batch-save UI wiring, live Chromium visual checks (320 px / desktop / 200% zoom), and Day 7 release verification / `A22` remain pending.
+
+### Day 6 — Connect saving and recovery
+
+- [x] **US-13:** Submit the selected snapshot once. Map errors to the correct visible draft, retain edits, and return to the unfiltered collection only after `201` (A17–A18).
+- [x] **US-14:** Distinguish rejection, lost confirmation, and a failed collection reload after success. Cover manual retry, stale CSRF metadata, and double activation (A19–A20).
+
+### Day 7 — Release checks and handoff
+
+- [x] Run A12–A22 against the integrated application and repeat [A1–A11](#acceptance-matrix) with generation disabled. Record actual results, limitations, and any deferred work below.
+- [x] Document approved setup, limits, data sharing, disablement, and a repeatable demo in the [project README](../README.md). Do not publish secrets, prompts from real learners, or raw provider replies.
+
+**Days 6–7 release verification:** Backend verification (`./mvnw verify` in `backend/`, offline without `DEEPSEEK_API_KEY`) passed 163 Surefire unit/MockMvc/mock-HTTP tests (`DraftResponseParserTest`: 63, `DeepSeekDraftProviderTest`: 32, `FlashcardApiTest`: 31, `AiApiTest`: 20, `AiGenerationServiceTest`: 16, `FlashcardRequestTest`: 1) and 10 Failsafe Testcontainers (`postgres:17`) integration tests (`FlashcardPostgresIT`: 6, `BatchFlashcardPostgresIT`: 3 including PostgreSQL trigger rollback on insert #2, `AiPostgresIT`: 1) with zero failures or skipped checks. Frontend verification (`npm test && npm run build` in `frontend/`) passed 65 Vitest tests across 4 files (`GenerateDrafts.test.tsx`: 22, `SprintFlows.test.tsx`: 20, `api.test.ts`: 13, `App.test.tsx`: 10), `tsc --noEmit`, and `vite build`, with zero provider environment or secret references in `frontend/`. Integrated headless Chromium (CDP) checks against disposable PostgreSQL 17, native Spring Boot, and Vite passed with zero external requests and zero page errors: `A12` and Sprint 1 regression `A1`–`A11` passed with generation disabled (including Chromium accessibility-tree exclusion before reveal, pointer drag-select/click guards, and `A6` Compose container recreation with still-open tab CSRF save); `A13`–`A21` and the Sprint 2 DoD demo passed under `fake-ai` across `320×720`, `640×450` (200% zoom reflow), and `1280×900` viewports with ≥ 44px touch targets, ≥ 4.5:1 button/card contrast, literal `<script>` rendering, IME-safe Enter guards, snapshot field-error mapping, lost-confirmation **Check collection** + list-reload recovery, and clean backend log audits; and pre-approved live smoke test `A22` succeeded once against `deepseek-flash` (3 reviewable drafts returned, zero writes during review, clean discard, zero log leaks, then manual offline flow re-verified with AI disabled). **Deferred beyond Sprint 2:** prompt history, saved drafts, single-card regeneration, duplicate detection, provider switching, and single-JAR frontend bundling.
+
+## Sprint 2 acceptance checks
+
+Use a disposable collection with one saved card, `水 · shuǐ · water`. Reset between checks. The fake returns `菜单 · càidān · menu`, `茶 · chá · tea`, and `米饭 · mǐfàn · cooked rice` for the lunch example. Include an example sentence with Pinyin on at least one draft. **Verified across offline `fake-ai`, disabled-AI Sprint 1 regression, Testcontainers rollback, Chromium UI checks, and pre-approved live smoke test `A22`.**
+
+| ID | What to try | Pass condition |
+| --- | --- | --- |
+| A12 | Start without AI configuration. Make the status request fail, then visit the generation route directly. | No provider call or unusable collection action. The route offers manual entry. Creating, searching, editing, deleting, and studying still work offline. |
+| A13 | Enable the `fake-ai` Spring profile. Open the screen, type, then submit once. Inspect the browser, provider spy and application logs. | The notice displays the approved DeepSeek destination, retention, and prepaid billing copy before submission. Only an explicit request sends the prompt and fixed generation instructions to the provider. No collection context, secret in the browser, or private text in URLs or logs. |
+| A14 | Try whitespace, the 500-character prompt limit, and 501 characters. Try `学习`, `ordering lunch`, and “Give me five beginner words for ordering lunch.” | Invalid prompts (including 501 characters) return `400 VALIDATION_ERROR` without a provider call or consuming rate-limit quota. Valid fixtures yield 1–5 editable drafts with tone marks, no saved IDs, and no database change. |
+| A15 | Simulate fewer valid drafts, missing Pinyin, extra fields, invalid JSON, truncated output (`finish_reason=length`), zero or six drafts, refusal, `401`/`402` auth or balance error, concurrency/rate limit (`429`), timeout (`504`), and outage (`503`). | Show the actual count for a valid shorter batch. Reject unusable output as a whole (`502 AI_INVALID_RESPONSE`). Map `401`/`402`/`403`/`5xx`/unreachable cleanly to `503 AI_UNAVAILABLE`, rate/concurrency limits to `429 AI_RATE_LIMITED`, and timeout to `504 AI_TIMEOUT`. Keep the prompt and offer a manual next step; no automatic retry, raw error, key/balance leak, or write. |
+| A16 | Edit all seven fields, deselect and reselect a draft, then deselect all. Discard, reload, or leave while a response is pending. | Edits survive toggles, the selected count is accurate, and zero selection cannot save. Discarded or late results do not reappear. No draft reaches the collection or Study. |
+| A17 | Deselect draft 2. Clear Pinyin in draft 3 and submit drafts 1 and 3. Also send an empty and a six-item batch directly. | `400 VALIDATION_ERROR`; `items[1].pronunciation` points to visible draft 3, not 2. Keep every edit and selection, focus the error, and insert nothing. Invalid batch sizes also write nothing. |
+| A18 | Correct draft 3, leave an invalid draft 2 unchecked, and save drafts 1 and 3. Reload, search, and start Study. | One batch POST returns `201`. Only the two edited selections join 水. The unfiltered total is 3, optional blanks are omitted, tone marks survive, and refresh does not resubmit. |
+| A19 | Force a database failure on the second insert. Separately, drop the save response, then simulate a failed list reload after a confirmed save. | A failed transaction rolls back every insert. Unknown outcome keeps drafts and advises checking the collection. Confirmed success remains success; only the list read is retried. |
+| A20 | Double-activate Generate and Save. Try each POST with invalid CSRF, then retry deliberately. | At most one request per pending action. `403 CSRF_INVALID` causes no provider call or insert. The next manual attempt refreshes CSRF; no POST is automatically replayed. |
+| A21 | Use keyboard and pointer at 320 px, desktop and 200% zoom. Compose Chinese, inspect repeated field labels, and review long text and markup-like output. | No accidental submit, focus loss, clipping, or interpreted markup. Each draft and error is identifiable, and selection and save results are announced. |
+| A22 | Using the owner's advance approval, once fake-provider checks pass and `DEEPSEEK_API_KEY` is present in `.env`, smoke-test one synthetic prompt against live `deepseek-flash`. Then disconnect it and repeat the manual flow. | Real output is reviewable without saving. Provider failure is contained. Existing cards and offline use are unaffected. A fake-only run does not count as live verification. (Approved in advance; executed once with one synthetic prompt against live `deepseek-flash` during Day 7 verification.) |
+
+## Sprint 2 definition of done
+
+- [x] Day 1 decisions recorded. US-10–US-14 pass A12–A22, including authorized provider verification. A1–A11 still pass without AI.
+- [x] `./mvnw verify` in `backend/` and `npm test` plus `npm run build` in `frontend/` pass without a real key or model. Verify rollback against disposable PostgreSQL, not just a mock.
+- [x] Demonstrate: request lunch words → correct one → exclude another → save two → reload → study the two new words alongside 水. Show that discarding a second batch adds nothing.
+- [x] Record evidence and update startup, privacy, and troubleshooting instructions. **Verification:** Passed (see Days 6–7 release verification above).
+
+---
+
+## Sprint 1 record
+
+**Status:** Complete; Days 1–7 verified · **Timebox:** 5–7 development days · **Team:** One developer
 
 **Goal:** A learner can create a Mandarin flashcard, study it without seeing the answer first, correct it, and remove it. Saved changes survive a restart. No AI service or user account is required.
 
@@ -28,52 +227,60 @@ Story points estimate relative effort, not hours. The **12-point core** is the r
 
 ### Day 1 — Backend, PostgreSQL & persistence setup
 
-- [ ] Add `docker-compose.yml` with only the `postgres` service (`postgres:17`), loopback port `127.0.0.1:5432:5432`, a `pg_isready` health check, and the `postgres_data` named volume. Provide `.env.example` and ignore `.env`.
-- [ ] Add first-run scripts under `database/init/` for the UTF-8 development database `flingocard`, the `flingocard_migrator` schema-owner role, the restricted `flingocard_app` runtime role, and default privileges. Start PostgreSQL with `docker compose up -d --wait postgres` from the project root.
-- [ ] Scaffold `backend/` with Java 21, the Maven wrapper, Spring Boot Web, Validation, Security (stateless Cookie CSRF), Data JPA, Flyway (`V1__initial_schema.sql`), the PostgreSQL driver, and Testcontainers.
-- [ ] Implement `/api/health`, `/api/csrf`, standardized `ApiError` mapping (including `AccessDeniedHandler` for `403 CSRF_INVALID` and non-numeric ID → `404 NOT_FOUND`), and the `Flashcard` entity and repository.
-- [ ] Round-trip `学习`, `xuéxí`, and `lǜ` in a Testcontainers (`postgres:17`) JPA + Flyway integration test (`./mvnw verify`).
+- [x] Add `docker-compose.yml` with only the `postgres` service (`postgres:17`), loopback port `127.0.0.1:5432:5432`, a `pg_isready` health check, and the `postgres_data` named volume. Provide `.env.example` and ignore `.env`.
+- [x] Add first-run scripts under `database/init/` for the UTF-8 development database `flingocard`, the `flingocard_migrator` schema-owner role, the restricted `flingocard_app` runtime role, and default privileges. Start PostgreSQL with `docker compose up -d --wait postgres` from the project root.
+- [x] Scaffold `backend/` with Java 21, the Maven wrapper, Spring Boot Web, Validation, Security (stateless Cookie CSRF), Data JPA, Flyway (`V1__initial_schema.sql`), the PostgreSQL driver, and Testcontainers.
+- [x] Implement `/api/health`, `/api/csrf`, standardized `ApiError` mapping (including `AccessDeniedHandler` for `403 CSRF_INVALID` and non-numeric ID → `404 NOT_FOUND`), and the `Flashcard` entity and repository.
+- [x] Round-trip `学习`, `xuéxí`, and `lǜ` in a Testcontainers (`postgres:17`) JPA + Flyway integration test (`./mvnw verify`).
 
 ### Day 2 — Frontend setup & first complete flow
 
-- [ ] Scaffold `frontend/` with React, TypeScript, Vite, `react-router-dom`, Bootstrap 5 CSS-only, Vitest, and React Testing Library. Configure browser routes, `/api` development proxy, and centralized `src/services/api.ts` (Cookie CSRF bootstrap and `ApiError` mapping). Verify `/api/health` reaches the local API through Vite.
-- [ ] **US-01:** Connect the six-field React form (`noValidate`, no HTML `maxLength`) to `POST /api/flashcards`. Trim inputs in the `FlashcardRequest` Java record constructor before `@Valid`, persist once, and return `201`. Map `400 VALIDATION_ERROR` `fieldErrors` without losing the draft.
-- [ ] **US-02:** Implement `GET /api/flashcards`. Display `items`, `total`, and optional details in newest-first order. Distinguish loading, failure, no matches, and an empty collection.
+- [x] Scaffold `frontend/` with React, TypeScript, Vite, `react-router-dom`, Bootstrap 5 CSS-only, Vitest, and React Testing Library. Configure browser routes, `/api` development proxy, and centralized `src/services/api.ts` (Cookie CSRF bootstrap and `ApiError` mapping). Verify `/api/health` reaches the local API through Vite.
+- [x] **US-01:** Connect the seven-field React form (`noValidate`, no HTML `maxLength`) to `POST /api/flashcards`. Trim inputs in the `FlashcardRequest` Java record constructor before `@Valid`, persist once, and return `201`. Map `400 VALIDATION_ERROR` `fieldErrors` without losing the draft.
+- [x] **US-02:** Implement `GET /api/flashcards`. Display `items`, `total`, and optional details in newest-first order. Distinguish loading, failure, no matches, and an empty collection.
+
+**Days 1–2 verification:** A1–A3 passed in Chromium with disposable PostgreSQL data. Create, reload, keyboard details, and the API outage state were exercised at 320 px; collection layout was also checked at desktop width. Hanzi and Pinyin survived a PostgreSQL and API restart. This initial pass simulated no matches and did not include Compose recreation. The example Pinyin follow-up verified length errors and tone marks after reload at 320 px and desktop width.
 
 ### Day 3 — Correct and remove cards
 
-- [ ] **US-03:** Load the editor with `GET /api/flashcards/{id}` and save with `PUT /api/flashcards/{id}`. Test clearing optional fields, canceling, missing IDs (`404`), and non-numeric IDs (`404`).
-- [ ] **US-04:** Implement inline card delete confirmation (one card at a time, focus on Cancel, Escape returns focus to Delete) before `DELETE /api/flashcards/{id}`. Test cancel, successful `204` with no body, failed requests, and deleting the last card.
+- [x] **US-03:** Load the editor with `GET /api/flashcards/{id}` and save with `PUT /api/flashcards/{id}`. Test clearing optional fields, canceling, missing IDs (`404`), and non-numeric IDs (`404`).
+- [x] **US-04:** Implement inline card delete confirmation (one card at a time, focus on Cancel, Escape returns focus to Delete) before `DELETE /api/flashcards/{id}`. Test cancel, successful `204` with no body, failed requests, and deleting the last card.
 
 ### Day 4 — Study
 
-- [ ] **US-05:** Load the unfiltered list on entering Study. Keep reveal state in React with one semantic `Show answer` / `Hide answer` `<button>` (`aria-expanded`/`aria-controls`), selectable card text, and card-surface pointer clicks active only when no text is selected.
-- [ ] **US-06:** Implement Previous, Next, position, boundary states, and exit. Test zero, one, and multiple cards. Hide the previous answer after every move.
+- [x] **US-05:** Load the unfiltered list on entering Study. Keep reveal state in React with one semantic `Show answer` / `Hide answer` `<button>` (`aria-expanded`/`aria-controls`), selectable card text, and card-surface pointer clicks active only when no text is selected.
+- [x] **US-06:** Implement Previous, Next, position, boundary states, and exit. Test zero, one, and multiple cards. Hide the previous answer after every move.
+
+**Days 3–4 verification:** A4, A5, A7, and A8 passed across Chromium with disposable PostgreSQL, the API suite (20 tests), and the frontend suite (27 tests); the production build passed. Browser checks covered keyboard focus and activation, the accessibility tree before reveal, and reflow at 320 px, desktop width, and with 200% CSS zoom. Full A6 (including Compose recreation) was reserved for the Day 5 release verification below.
 
 ### Day 5 — Verify core, then search
 
-- [ ] Run A1–A8, fix core defects, and verify keyboard access on a narrow and wide screen.
-- [ ] **US-07:** If capacity allows, sync search to `/flashcards?q=...` and `GET /api/flashcards?q=xuexi`. Test NFD case and accent folding on Java comparison copies (`xuexi` → `xuéxí`, `lu` → `lǜ`; no `v`→`ü`), literal `%`/`_`, the unfiltered `total`, unchanged PostgreSQL values, and clearing search on create, edit, or delete.
+- [x] Run A1–A8 and verify keyboard access on narrow and wide screens. For A6, recreate a disposable Compose PostgreSQL container without removing its volume, verify the saved edit and deletion, and save once more from the same browser tab after restarting the native processes.
+- [x] **US-07:** Submit search by button or Enter and keep it in `/flashcards?q=...` and `GET /api/flashcards?q=xuexi`. Match Hanzi, Pinyin, or meaning; use NFD case and accent folding only on Java comparison copies (`xuexi` → `xuéxí`, `lu` → `lǜ`; no `v`→`ü`). Preserve literal `%`/`_`, the unfiltered `total`, and original PostgreSQL values. Successful writes clear the active search.
 
 ### Days 6–7 — Buffer, optional work, and handoff
 
-- [ ] **US-08:** If the core passes, shuffle the session without changing stored order and verify that no card is lost or repeated.
-- [ ] **US-09:** If time remains, add guarded shortcuts (ignoring focused buttons, inputs, and text composition so `Space` never flips twice). Test keyboard activation and Chinese text input.
-- [ ] Retest the release candidate, document local startup and test instructions, and record completed and deferred stories.
+- [x] **US-08:** Shuffle a copy of the session and reset to the first hidden answer. Every card appears once, saved order is unchanged, and reopening starts newest-first.
+- [x] **US-09:** Add guarded Study shortcuts: Space flips and Left/Right move. Native controls, focused fields, composition and modifier keys are unaffected. Ignore held-key repeats and active text selection.
+- [x] Retest the release candidate and record [startup, test, and demo instructions](../README.md).
+
+**Release verification:** A1–A11 passed across Chromium with disposable PostgreSQL, 22 backend tests, and 35 frontend tests. The production build passed. A6 recreated the Compose container while preserving its named volume; the saved tone marks and edits survived, the deleted card stayed absent, and a single edit from the still-open tab succeeded using the existing CSRF cookie and header. Keyboard-only create, edit, study, and delete passed at 320 px, desktop width, and native 200% Chromium zoom. Long Hanzi and Pinyin wrapped without clipping in the rendered pages. The browser checks passed with external requests blocked. The development database was not changed.
+
+**Shipped:** US-01–US-09. No Sprint 1 stories were deferred. Single-JAR frontend bundling and AI drafts are outside this release.
 
 ## Acceptance matrix
 
-Use a disposable collection. Start empty. Create `学习 · xuéxí · to study` with `我每天学习中文。` and `I study Chinese every day.` Add `水 · shuǐ · water` without optional fields, then `绿 · lǜ · green`. Reset the fixture between checks that change it. These examples are test data only.
+Use a disposable collection. Start empty. Create `学习 · xuéxí · to study` with `我每天学习中文。`, `Wǒ měitiān xuéxí Zhōngwén.`, and `I study Chinese every day.` Add `水 · shuǐ · water` without optional fields, then `绿 · lǜ · green`. Reset the fixture between checks that change it. These examples are test data only.
 
 | ID | What to try | Pass condition |
 | --- | --- | --- |
 | A1 | Start empty. Save a valid card and refresh the result page. | The empty state offers New flashcard. After refresh exactly one card exists; its characters and tone marks are intact. |
 | A2 | Submit a whitespace-only required field, then paste and submit a 256-character meaning (`noValidate`, no HTML `maxLength`). Simulate a failed save. | Input is not truncated; errors are actionable and the rest of the draft remains. No invalid or partial row is inserted. No false success appears. |
-| A3 | Load all three cards. Expand details for 学习 and inspect 水. | Count is 3, 绿 appears first, and the sentence and translation appear only where populated. |
-| A4 | Edit 学习, cancel, then save an edit that clears the example. Try updating an ID that no longer exists and visiting a non-numeric ID (`/flashcards/abc/edit`). | Cancel preserves values. Save changes the same row without changing its position or count. Both missing and non-numeric targets show the not-found message, not a new card. |
+| A3 | Load all three cards. Expand details for 学习 and inspect 水. | Count is 3, 绿 appears first, and the example sentence, example Pinyin, and translation appear in that order and only where populated. |
+| A4 | Edit 学习, cancel, then save an edit that clears the example Pinyin but keeps the Hanzi sentence and translation. Try updating an ID that no longer exists and visiting a non-numeric ID (`/flashcards/abc/edit`). | Cancel preserves values. Save changes the same row without changing its position or count. Both missing and non-numeric targets show the not-found message, not a new card. |
 | A5 | Request deletion, cancel, then confirm. Remove all remaining cards. | Cancel preserves the card. Confirmation removes only the named card. The final deletion restores the empty state. |
 | A6 | With disposable data, save, edit, and delete different cards. Stop the API and reload the collection. Stop Vite, run `docker compose down` without volume removal, then `docker compose up -d --wait postgres`. Restart the native API and Vite, and save another edit from the existing open tab. | During the API outage, React shows a load error, not an empty collection. After container recreation with the same `postgres_data` volume, the saved edit and tone marks remain intact, the deleted card stays absent, and stateless Cookie CSRF continues working (or recovers cleanly on manual retry without auto-replaying writes). |
-| A7 | Open Study, reveal, hide, reveal again, then move forward and back. | Only Hanzi is initially available, including to a screen reader. Each move resets to the front and updates position. Flip and navigation make no database writes. |
+| A7 | Open Study, reveal, hide, reveal again, then move forward and back. | Only Hanzi is initially available, including to a screen reader. The revealed answer includes example Pinyin where saved. Each move resets to the front and updates position. Flip and navigation make no database writes. |
 | A8 | Study with zero, one, and three cards. Try moving beyond both ends. | Zero offers creation. One can flip but cannot move. Three starts at “1 of 3” and stops at “3 of 3”. Exit and reentry start a fresh session. |
 | A9 | Search `学`, `xuexi`, `STUDY`, `%`, and a nonexistent word. Refresh a filtered `/flashcards?q=...` page, then clear the search. Open Study from a filtered list. | The first three find 学习. `%` is literal. Refresh preserves the active query. No results offers Clear search, and clearing restores `/flashcards` with all three cards. Study always includes all three. |
 | A10 | Shuffle with an answer visible. Visit every position, exit, then reopen. | The first prompt is face down. Each saved ID occurs once. Reopening restores the default order. A random shuffle may legitimately produce the original order. |
@@ -81,16 +288,14 @@ Use a disposable collection. Start empty. Create `学习 · xuéxí · to study`
 
 ## Definition of done
 
-- [ ] All six Must stories pass A1–A8. Each additional story shipped passes its own check. Record any deferred stories explicitly.
-- [ ] Run `./mvnw verify` in `backend/` to execute JUnit, MockMvc, and ephemeral Testcontainers (`postgres:17`) integration tests covering Flyway migrations, Hibernate validation, the JSON `ApiError` contract, input validation, missing/non-numeric IDs, writes, and Cookie CSRF rejection (without sharing the development `postgres_data` volume).
-- [ ] Run `npm test` and `npm run build` in `frontend/` so Vitest and React Testing Library cover form errors, loading and empty states, duplicate-submit prevention, and study navigation, and TypeScript compilation + Vite bundling succeed. Sprint 1 runs natively via Vite dev + Spring Boot (single-JAR frontend bundling is deferred).
-- [ ] Exercise the real React → Spring Boot → PostgreSQL path with disposable data. Verify the core flow works without internet access after setup.
-- [ ] Verify creation, edit, deletion, and study at 320 px and a desktop width, with keyboard-only navigation and 200% zoom. Check long Chinese text and Pinyin tone marks for clipping.
-- [ ] Confirm learner input displays as plain text, secrets are not committed, and the local server is not publicly exposed.
-- [ ] Another developer can follow the setup instructions to run the application, execute tests, and repeat the demonstration below.
+- [x] All six Must stories pass A1–A8. The three additional stories pass A9–A11. No Sprint 1 stories were deferred.
+- [x] Run `./mvnw verify` in `backend/` to execute JUnit, MockMvc, and ephemeral Testcontainers (`postgres:17`) integration tests covering Flyway migrations, Hibernate validation, the JSON `ApiError` contract, input validation, missing/non-numeric IDs, writes, search, and Cookie CSRF rejection (without sharing the development `postgres_data` volume).
+- [x] Run `npm test` and `npm run build` in `frontend/` so Vitest and React Testing Library cover form errors, loading and empty states, duplicate-submit prevention, search, and Study, and TypeScript compilation + Vite bundling succeed. Sprint 1 runs natively via Vite dev + Spring Boot (single-JAR frontend bundling is deferred).
+- [x] Exercise the real React → Spring Boot → PostgreSQL path with disposable data. Verify that the browser flow works with requests restricted to the loopback Vite origin after setup.
+- [x] Apply the approved [Blue Hour Lemon palette](Design.md#blue-hour-lemon) to the collection and new-flashcard editor. Verify contrast and visible focus in the rendered app.
+- [x] Reuse the palette for Edit and Study, and verify contrast and visible focus there.
+- [x] Verify creation, edit, deletion, and study at 320 px and desktop width, with keyboard-only navigation and 200% zoom. Check long Chinese text and Pinyin tone marks for clipping.
+- [x] Confirm learner input displays as plain text, local credentials are ignored, and the documented configuration binds PostgreSQL, Spring Boot, and Vite to loopback.
+- [x] Document how a developer can run the application, execute tests, and repeat the demonstration in the [README](../README.md).
 
 **Sprint review demo:** Create 学习 and 水. Show that 水 appears first. Reveal its answer, move to 学习, and show that its answer remains hidden. Correct a note, restart the application, and show the saved correction. Cancel a deletion before deliberately removing the card.
-
-## Next sprint — not part of this release
-
-**Sprint 2 goal:** Generate editable drafts from a word, a topic, or a free-form prompt. Review each draft, deselect unwanted suggestions, and save only approved cards through the manual validation path. Before building, decide the provider, cost and request limits, privacy rules, and how to handle incomplete output. Generation failure must never prevent manual study or change saved cards.
