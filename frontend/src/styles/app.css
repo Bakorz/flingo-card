@@ -388,6 +388,7 @@ h1:focus:not(:focus-visible) { outline: none; }
 .organize-row-main { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; }
 .organize-row-info { display: flex; flex-direction: column; min-inline-size: 0; flex: 1 1 12rem; }
 .organize-row-info .group-name { font-weight: 650; }
+.group-repair-hint { font-size: .9rem; color: var(--color-error); overflow-wrap: anywhere; }
 .group-meta { font-size: .9rem; color: var(--color-text-secondary); font-variant-numeric: tabular-nums; }
 .organize-row-actions { display: flex; flex-wrap: wrap; gap: .25rem 1rem; }
 .organize-inline-panel, .organize-panel {

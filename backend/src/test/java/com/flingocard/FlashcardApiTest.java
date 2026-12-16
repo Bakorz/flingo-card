@@ -186,10 +186,11 @@ class FlashcardApiTest {
         String query = "　学 %_, lǜ　";
         var card = new FlashcardResponse(42L, "学习", "xuéxí", "to study %_, lǜ", null,
                 null, null, null, "zh-Hans", Instant.EPOCH, Instant.EPOCH);
-        when(service.list(query)).thenReturn(new FlashcardList(List.of(card), 3));
+        when(service.list(query)).thenReturn(new FlashcardList(List.of(card), 3, "roster-version"));
 
         mvc.perform(get("/api/flashcards").queryParam("q", query))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.cardSetVersion").value("roster-version"))
                 .andExpect(jsonPath("$.total").value(3))
                 .andExpect(jsonPath("$.items.length()").value(1))
                 .andExpect(jsonPath("$.items[0].meaning").value("to study %_, lǜ"));

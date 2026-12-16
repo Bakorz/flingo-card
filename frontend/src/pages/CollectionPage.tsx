@@ -22,6 +22,7 @@ import {
   buildOrganizationIndex,
   filterCardsByScope,
   formatDeckQualifiedName,
+  formatGroupDisplayName,
   isCardInScope,
   parseScopeParam,
   resolveScope,
@@ -30,14 +31,21 @@ import {
 } from '../utils/organization';
 
 type CollectionState =
-  | { kind: 'loading' }
-  | { kind: 'failed'; query: string }
-  | { kind: 'loaded'; query: string; data: FlashcardList };
+  | { kind: 'loading'; epoch: number }
+  | { kind: 'failed'; query: string; epoch: number }
+  | { kind: 'loaded'; query: string; data: FlashcardList; epoch: number };
 
 type OrganizationState =
-  | { kind: 'loading' }
-  | { kind: 'failed' }
-  | { kind: 'loaded'; data: OrganizationData };
+  | { kind: 'loading'; epoch: number }
+  | { kind: 'failed'; epoch: number }
+  | { kind: 'loaded'; data: OrganizationData; epoch: number };
+
+type PendingPostSave = {
+  id: number;
+  scopeRaw: string;
+  scopeLabel: string;
+  failureFocused?: boolean;
+};
 
 type ActivePanel =
   | ({ kind: 'delete' } & DeleteConfirmation)
@@ -94,14 +102,24 @@ export function CollectionPage() {
   const [listAttempt, setListAttempt] = useState(0);
   const [orgAttempt, setOrgAttempt] = useState(0);
   const [headingKey, setHeadingKey] = useState(0);
-  const [collection, setCollection] = useState<CollectionState>({ kind: 'loading' });
-  const [orgState, setOrgState] = useState<OrganizationState>({ kind: 'loading' });
+  const [syncEpoch, setSyncEpoch] = useState(0);
+  const syncEpochRef = useRef(0);
+  const [postSaveRefresh, setPostSaveRefresh] = useState(false);
+  const [rosterRecoveryExhausted, setRosterRecoveryExhausted] = useState(false);
+  const [postSaveTarget, setPostSaveTarget] = useState<{ id: number; scopeRaw: string; scopeLabel: string } | null>(null);
+  const [lastKnownOrg, setLastKnownOrg] = useState<OrganizationData>();
+  const [collection, setCollection] = useState<CollectionState>({ kind: 'loading', epoch: 0 });
+  const [orgState, setOrgState] = useState<OrganizationState>({ kind: 'loading', epoch: 0 });
   const [aiEnabled, setAiEnabled] = useState(false);
   const [activePanel, setActivePanel] = useState<ActivePanel>();
   const writeInFlight = useRef(false);
   const deleteReloadRequired = useRef(new Map<number, string>());
   const organizeButtonRefs = useRef(new Map<number, HTMLButtonElement>());
-  const postOrganizeFocus = useRef<{ kind: 'organizeButton'; id: number } | { kind: 'heading' } | null>(null);
+  const listRequestIdRef = useRef(0);
+  const orgRequestIdRef = useRef(0);
+  const pendingPostSave = useRef<PendingPostSave | null>(null);
+  const repairedRosterMismatch = useRef(false);
+  const prevRouteKey = useRef(`${query}\0${urlScopeKey}`);
   const mounted = useRef(false);
 
   useEffect(() => {
@@ -115,25 +133,44 @@ export function CollectionPage() {
 
   useEffect(() => {
     const controller = new AbortController();
+    const requestId = ++listRequestIdRef.current;
+    const requestEpoch = syncEpochRef.current;
     listFlashcards(controller.signal, query).then(
       (data) => {
-        if (!controller.signal.aborted) {
-          deleteReloadRequired.current.clear();
-          setCollection({ kind: 'loaded', query, data });
+        if (controller.signal.aborted || !mounted.current || requestId !== listRequestIdRef.current || requestEpoch < syncEpochRef.current) {
+          return;
         }
+        deleteReloadRequired.current.clear();
+        setCollection({ kind: 'loaded', query, data, epoch: requestEpoch });
       },
-      () => { if (!controller.signal.aborted) setCollection({ kind: 'failed', query }); },
+      () => {
+        if (controller.signal.aborted || !mounted.current || requestId !== listRequestIdRef.current || requestEpoch < syncEpochRef.current) {
+          return;
+        }
+        setCollection({ kind: 'failed', query, epoch: requestEpoch });
+      },
     );
     return () => controller.abort();
   }, [listAttempt, query]);
 
   useEffect(() => {
     const controller = new AbortController();
+    const requestId = ++orgRequestIdRef.current;
+    const requestEpoch = syncEpochRef.current;
     getOrganization(controller.signal).then(
       (data) => {
-        if (!controller.signal.aborted) setOrgState({ kind: 'loaded', data });
+        if (controller.signal.aborted || !mounted.current || requestId !== orgRequestIdRef.current || requestEpoch < syncEpochRef.current) {
+          return;
+        }
+        setLastKnownOrg(data);
+        setOrgState({ kind: 'loaded', data, epoch: requestEpoch });
       },
-      () => { if (!controller.signal.aborted) setOrgState({ kind: 'failed' }); },
+      () => {
+        if (controller.signal.aborted || !mounted.current || requestId !== orgRequestIdRef.current || requestEpoch < syncEpochRef.current) {
+          return;
+        }
+        setOrgState({ kind: 'failed', epoch: requestEpoch });
+      },
     );
     return () => controller.abort();
   }, [orgAttempt]);
@@ -147,6 +184,16 @@ export function CollectionPage() {
     return () => controller.abort();
   }, []);
 
+  useEffect(() => {
+    const nextRouteKey = `${query}\0${urlScopeKey}`;
+    if (prevRouteKey.current !== nextRouteKey) {
+      prevRouteKey.current = nextRouteKey;
+      pendingPostSave.current = null;
+      setPostSaveTarget(null);
+      setPostSaveRefresh(false);
+    }
+  }, [query, urlScopeKey]);
+
   // Sync draft controls on deep links and Back/Forward navigation without remounting inputs.
   if (draft.query !== query || draft.scopeKey !== urlScopeKey) {
     setDraft({
@@ -158,20 +205,19 @@ export function CollectionPage() {
     if (activePanel?.phase !== 'pending') setActivePanel(undefined);
   }
 
-  useEffect(() => {
-    const target = postOrganizeFocus.current;
-    if (!target || activePanel) return;
-    postOrganizeFocus.current = null;
-    if (target.kind === 'heading') {
-      headingRef.current?.focus();
-    } else {
-      organizeButtonRefs.current.get(target.id)?.focus();
-    }
-  }, [orgState, activePanel]);
+  const results = collection.kind !== 'loading' && collection.epoch >= syncEpoch && collection.query === query
+    ? collection
+    : ({ kind: 'loading', epoch: syncEpoch } as const);
+  const effectiveOrg = orgState.kind !== 'loading' && orgState.epoch >= syncEpoch
+    ? orgState
+    : ({ kind: 'loading', epoch: syncEpoch } as const);
+
+  const rosterMismatch = results.kind === 'loaded' && effectiveOrg.kind === 'loaded'
+    && results.data.cardSetVersion !== effectiveOrg.data.cardSetVersion;
 
   const orgIndex = useMemo(
-    () => (orgState.kind === 'loaded' ? buildOrganizationIndex(orgState.data) : undefined),
-    [orgState],
+    () => (effectiveOrg.kind === 'loaded' && !rosterMismatch ? buildOrganizationIndex(effectiveOrg.data) : undefined),
+    [effectiveOrg, rosterMismatch],
   );
 
   const resolvedScope = useMemo(
@@ -179,11 +225,126 @@ export function CollectionPage() {
     [parsedScope, orgIndex],
   );
 
+  const list = results.kind === 'loaded' ? results.data : undefined;
+  const countsReady = results.kind === 'loaded' && effectiveOrg.kind === 'loaded' && !rosterMismatch;
+  const waitingForOrg = (effectiveOrg.kind === 'loading' || (rosterMismatch && !rosterRecoveryExhausted))
+    && (parsedScope.status === 'valid' || postSaveRefresh);
+  const effectiveOrgData = effectiveOrg.kind === 'loaded' && !rosterMismatch ? effectiveOrg.data : undefined;
+  const selectorOrg = effectiveOrgData ?? (postSaveRefresh && waitingForOrg ? lastKnownOrg : undefined);
+  const selectorOrgIndex = useMemo(
+    () => (selectorOrg === effectiveOrgData ? orgIndex : selectorOrg ? buildOrganizationIndex(selectorOrg) : undefined),
+    [selectorOrg, effectiveOrgData, orgIndex],
+  );
+
+  const activeValidScope = parsedScope.status === 'valid' && orgIndex && resolvedScope?.exists
+    ? { scope: parsedScope.scope, raw: parsedScope.raw, label: resolvedScope.label }
+    : undefined;
+
+  const groupCount = countsReady && list && activeValidScope && orgIndex
+    ? scopeCardCount(activeValidScope.scope, list.total, orgIndex)
+    : undefined;
+
+  const visibleCards = useMemo(() => {
+    if (!list || waitingForOrg) return undefined;
+    if (parsedScope.status !== 'valid') return list.items;
+    if (!countsReady || !activeValidScope || !orgIndex) return undefined;
+    return filterCardsByScope(list.items, activeValidScope.scope, orgIndex);
+  }, [list, waitingForOrg, parsedScope.status, countsReady, activeValidScope, orgIndex]);
+
+  // Strict state precedence so invalid/deleted scopes and scoped org failures are never masked by empty states.
+  type ViewState =
+    | 'invalid-scope'
+    | 'scoped-org-failed'
+    | 'scoped-roster-mismatch'
+    | 'cards-failed'
+    | 'loading'
+    | 'missing-scope'
+    | 'empty-collection'
+    | 'empty-group'
+    | 'no-matches'
+    | 'cards';
+
+  let viewState: ViewState = 'loading';
+  if (parsedScope.status === 'invalid') {
+    viewState = 'invalid-scope';
+  } else if (parsedScope.status === 'valid' && effectiveOrg.kind === 'failed') {
+    viewState = 'scoped-org-failed';
+  } else if (results.kind === 'failed') {
+    viewState = 'cards-failed';
+  } else if (results.kind === 'loading' || waitingForOrg) {
+    viewState = 'loading';
+  } else if (parsedScope.status === 'valid' && rosterMismatch) {
+    viewState = 'scoped-roster-mismatch';
+  } else if (parsedScope.status === 'valid' && resolvedScope && !resolvedScope.exists) {
+    viewState = 'missing-scope';
+  } else if (parsedScope.status === 'none' && list && list.total === 0) {
+    viewState = 'empty-collection';
+  } else if (activeValidScope && groupCount === 0) {
+    viewState = 'empty-group';
+  } else if (visibleCards && visibleCards.length === 0) {
+    viewState = 'no-matches';
+  } else if (visibleCards) {
+    viewState = 'cards';
+  }
+
+  useEffect(() => {
+    if (!rosterMismatch) {
+      if (countsReady) {
+        repairedRosterMismatch.current = false;
+        setRosterRecoveryExhausted(false);
+      }
+      return;
+    }
+    if (repairedRosterMismatch.current) {
+      setRosterRecoveryExhausted(true);
+      return;
+    }
+    repairedRosterMismatch.current = true;
+    // A second client changed the card roster between the two GETs. Re-pair once, never replay the PUT.
+    refreshReadPair();
+  }, [rosterMismatch, countsReady]);
+
+  useEffect(() => {
+    const pending = pendingPostSave.current;
+    if (!pending || activePanel || results.kind === 'loading' || effectiveOrg.kind === 'loading'
+      || (rosterMismatch && !rosterRecoveryExhausted)) {
+      return;
+    }
+    if (results.kind === 'loaded' && effectiveOrg.kind === 'loaded' && orgIndex) {
+      pendingPostSave.current = null;
+      setPostSaveTarget(null);
+      setPostSaveRefresh(false);
+
+      const stayedInScope = parsedScope.status !== 'valid'
+        || parsedScope.raw !== pending.scopeRaw
+        || isCardInScope(pending.id, parsedScope.scope, orgIndex);
+
+      if (!stayedInScope && pending.scopeLabel) {
+        setNotice(`${notices.organized} Moved out of ${pending.scopeLabel}.`);
+      }
+
+      if (viewState === 'cards' && visibleCards?.some((card) => card.id === pending.id)) {
+        organizeButtonRefs.current.get(pending.id)?.focus();
+      } else {
+        headingRef.current?.focus();
+      }
+      return;
+    }
+
+    if (!pending.failureFocused) {
+      pending.failureFocused = true;
+      headingRef.current?.focus();
+    }
+  }, [activePanel, results, effectiveOrg, orgIndex, parsedScope, viewState, visibleCards]);
+
   function submitFilter(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (writeInFlight.current) return;
     const nextQuery = draft.queryValue.trim();
     const nextScope = draft.scopeValue;
+    pendingPostSave.current = null;
+    setPostSaveTarget(null);
+    setPostSaveRefresh(false);
     setDraft({ query, scopeKey: urlScopeKey, queryValue: nextQuery, scopeValue: nextScope });
     setActivePanel(undefined);
     setNotice('');
@@ -202,6 +363,9 @@ export function CollectionPage() {
       event.preventDefault();
       return;
     }
+    pendingPostSave.current = null;
+    setPostSaveTarget(null);
+    setPostSaveRefresh(false);
     setActivePanel(undefined);
     setNotice('');
     searchInput.current?.focus();
@@ -213,29 +377,62 @@ export function CollectionPage() {
       event.preventDefault();
       return;
     }
+    pendingPostSave.current = null;
+    setPostSaveTarget(null);
+    setPostSaveRefresh(false);
     setActivePanel(undefined);
     setNotice('');
   }
 
+  function refreshReadPair() {
+    const nextEpoch = ++syncEpochRef.current;
+    setSyncEpoch(nextEpoch);
+    setCollection({ kind: 'loading', epoch: nextEpoch });
+    setOrgState({ kind: 'loading', epoch: nextEpoch });
+    setListAttempt((current) => current + 1);
+    setOrgAttempt((current) => current + 1);
+  }
+
+  function retryReadPair() {
+    repairedRosterMismatch.current = false;
+    setRosterRecoveryExhausted(false);
+    setActivePanel(undefined);
+    refreshReadPair();
+  }
+
   function reloadCollection() {
-    setActivePanel(undefined);
-    setCollection({ kind: 'loading' });
-    setOrgState({ kind: 'loading' });
-    setListAttempt((current) => current + 1);
-    setOrgAttempt((current) => current + 1);
+    setPostSaveRefresh(false);
+    setPostSaveTarget(null);
+    pendingPostSave.current = null;
+    retryReadPair();
     setHeadingKey((current) => current + 1);
   }
 
-  function reloadCardsOnly() {
-    setActivePanel(undefined);
-    setCollection({ kind: 'loading' });
-    setListAttempt((current) => current + 1);
+  function reloadFailedCards() {
+    if (postSaveRefresh || parsedScope.status === 'valid') {
+      retryReadPair();
+    } else {
+      setActivePanel(undefined);
+      setCollection({ kind: 'loading', epoch: syncEpochRef.current });
+      setListAttempt((current) => current + 1);
+    }
     setHeadingKey((current) => current + 1);
   }
 
-  function reloadOrganizationOnly() {
-    setOrgState({ kind: 'loading' });
-    setOrgAttempt((current) => current + 1);
+  function reloadFailedOrg() {
+    if (postSaveRefresh || parsedScope.status === 'valid') {
+      retryReadPair();
+    } else {
+      setActivePanel(undefined);
+      setOrgState({ kind: 'loading', epoch: syncEpochRef.current });
+      setOrgAttempt((current) => current + 1);
+    }
+    headingRef.current?.focus();
+  }
+
+  function retryRosterMismatch() {
+    retryReadPair();
+    headingRef.current?.focus();
   }
 
   function openDeleteConfirmation(id: number) {
@@ -298,37 +495,20 @@ export function CollectionPage() {
       return;
     }
     const { deckId, categoryIds } = activePanel;
+    const scopeRaw = urlScopeKey;
+    const scopeLabel = activeValidScope?.label ?? '';
     writeInFlight.current = true;
     setActivePanel({ ...activePanel, phase: 'pending', message: undefined });
     try {
-      const savedAssignment = await updateFlashcardOrganization(id, { deckId, categoryIds });
+      await updateFlashcardOrganization(id, { deckId, categoryIds });
       if (!mounted.current) return;
 
-      let remainsInScope = true;
-      let scopeLabel = '';
-      if (orgState.kind === 'loaded') {
-        const filtered = orgState.data.assignments.filter((a) => a.flashcardId !== id);
-        const nextAssignments = savedAssignment.deckId !== null || savedAssignment.categoryIds.length > 0
-          ? [...filtered, savedAssignment].sort((a, b) => a.flashcardId - b.flashcardId)
-          : filtered;
-        const nextOrgData: OrganizationData = { ...orgState.data, assignments: nextAssignments };
-        const nextIndex = buildOrganizationIndex(nextOrgData);
-        if (parsedScope.status === 'valid') {
-          remainsInScope = isCardInScope(id, parsedScope.scope, nextIndex);
-          if (resolvedScope?.exists) scopeLabel = resolvedScope.label;
-        }
-        setOrgState({ kind: 'loaded', data: nextOrgData });
-      }
-
-      if (remainsInScope) {
-        postOrganizeFocus.current = { kind: 'organizeButton', id };
-        setNotice(notices.organized);
-      } else {
-        postOrganizeFocus.current = { kind: 'heading' };
-        setNotice(scopeLabel ? `${notices.organized} Moved out of ${scopeLabel}.` : notices.organized);
-      }
-      setActivePanel(undefined);
-      setOrgAttempt((current) => current + 1);
+      setPostSaveRefresh(true);
+      const target = { id, scopeRaw, scopeLabel };
+      pendingPostSave.current = target;
+      setPostSaveTarget(target);
+      setNotice(notices.organized);
+      retryReadPair();
     } catch (error) {
       if (!mounted.current) return;
       const isMissing = error instanceof ApiError && error.status === 404;
@@ -353,28 +533,12 @@ export function CollectionPage() {
     }
   }
 
-  const results = collection.kind !== 'loading' && collection.query === query ? collection : { kind: 'loading' } as const;
-  const list = results.kind === 'loaded' ? results.data : undefined;
   const panelPending = activePanel?.phase === 'pending';
 
-  const activeValidScope = parsedScope.status === 'valid' && orgIndex && resolvedScope?.exists
-    ? { scope: parsedScope.scope, raw: parsedScope.raw, label: resolvedScope.label }
-    : undefined;
-
-  const groupCount = list && activeValidScope && orgIndex
-    ? scopeCardCount(activeValidScope.scope, list.total, orgIndex)
-    : undefined;
-
-  const visibleCards = useMemo(() => {
-    if (!list) return undefined;
-    if (!activeValidScope || !orgIndex) return list.items;
-    return filterCardsByScope(list.items, activeValidScope.scope, orgIndex);
-  }, [list, activeValidScope, orgIndex]);
-
   let count = '';
-  if (list && parsedScope.status === 'none') {
+  if (list && !waitingForOrg && parsedScope.status === 'none') {
     count = `${query ? `${list.items.length} of ` : ''}${list.total} ${list.total === 1 ? 'card' : 'cards'}`;
-  } else if (list && activeValidScope && groupCount !== undefined && visibleCards) {
+  } else if (countsReady && list && activeValidScope && groupCount !== undefined && visibleCards) {
     const noun = groupCount === 1 ? 'card' : 'cards';
     count = query
       ? `${visibleCards.length} of ${groupCount} ${noun} in ${activeValidScope.label} · ${list.total} total`
@@ -384,43 +548,24 @@ export function CollectionPage() {
   const scopeOnlyTarget = parsedScope.status === 'valid' ? `/flashcards?scope=${parsedScope.raw}` : '/flashcards';
   const allCardsTarget = queryOnlyUrl(query);
 
-  // Strict state precedence so invalid/deleted scopes and scoped org failures are never masked by empty states.
-  type ViewState =
-    | 'invalid-scope'
-    | 'scoped-org-failed'
-    | 'cards-failed'
-    | 'loading'
-    | 'missing-scope'
-    | 'empty-collection'
-    | 'empty-group'
-    | 'no-matches'
-    | 'cards';
-
-  let viewState: ViewState = 'loading';
-  if (parsedScope.status === 'invalid') {
-    viewState = 'invalid-scope';
-  } else if (parsedScope.status === 'valid' && orgState.kind === 'failed') {
-    viewState = 'scoped-org-failed';
-  } else if (results.kind === 'failed') {
-    viewState = 'cards-failed';
-  } else if (results.kind === 'loading' || (parsedScope.status === 'valid' && orgState.kind === 'loading')) {
-    viewState = 'loading';
-  } else if (parsedScope.status === 'valid' && resolvedScope && !resolvedScope.exists) {
-    viewState = 'missing-scope';
-  } else if (parsedScope.status === 'none' && list && list.total === 0) {
-    viewState = 'empty-collection';
-  } else if (activeValidScope && groupCount === 0) {
-    viewState = 'empty-group';
-  } else if (visibleCards && visibleCards.length === 0) {
-    viewState = 'no-matches';
-  } else if (visibleCards) {
-    viewState = 'cards';
-  }
-
-  const showFilterForm = (query || urlScopeKey || (collection.kind === 'loaded' && collection.data.total > 0))
-    && viewState !== 'empty-collection';
-  const showScopedStudy = Boolean(activeValidScope && groupCount !== undefined && groupCount > 0 && list && list.total > 0);
+  const hasKnownCards = collection.kind === 'loaded' && collection.epoch >= syncEpoch && collection.data.total > 0;
+  const showFilterForm = (query || urlScopeKey || hasKnownCards || (postSaveRefresh && (effectiveOrg.kind === 'loaded' || Boolean(lastKnownOrg))))
+    && viewState !== 'empty-collection'
+    && (Boolean(query) || Boolean(urlScopeKey) || viewState !== 'cards-failed');
+  const showScopedStudy = Boolean(countsReady && activeValidScope && groupCount !== undefined && groupCount > 0 && list && list.total > 0);
   const hideHeaderCreateActions = parsedScope.status === 'none' && list?.total === 0;
+  const movedOutOfScope = Boolean(
+    postSaveTarget
+    && countsReady
+    && orgIndex
+    && parsedScope.status === 'valid'
+    && parsedScope.raw === postSaveTarget.scopeRaw
+    && postSaveTarget.scopeLabel
+    && !isCardInScope(postSaveTarget.id, parsedScope.scope, orgIndex),
+  );
+  const displayedNotice = movedOutOfScope && postSaveTarget
+    ? `${notices.organized} Moved out of ${postSaveTarget.scopeLabel}.`
+    : notice;
 
   return (
     <section className="app-shell page">
@@ -458,14 +603,25 @@ export function CollectionPage() {
         </p>
       )}
 
-      <div role="status" className={notice ? 'notice notice-success' : 'visually-hidden'}>{notice}</div>
+      <div role="status" className={displayedNotice ? 'notice notice-success' : 'visually-hidden'}>{displayedNotice}</div>
 
-      {parsedScope.status === 'none' && orgState.kind === 'failed' && results.kind === 'loaded' && (
+      {parsedScope.status === 'none' && effectiveOrg.kind === 'failed' && results.kind === 'loaded' && (
         <div role="alert" className="notice notice-error">
-          <p className="save-problem-message">We couldn't load groups for organizing cards.</p>
-          <button type="button" className="btn btn-outline-primary action" onClick={reloadOrganizationOnly}>
+          <p className="save-problem-message">
+            {postSaveRefresh
+              ? "Organization saved. We couldn't refresh your groups."
+              : "We couldn't load groups for organizing cards."}
+          </p>
+          <button type="button" className="btn btn-outline-primary action" onClick={reloadFailedOrg}>
             Retry groups
           </button>
+        </div>
+      )}
+
+      {(viewState === 'scoped-roster-mismatch' || (parsedScope.status === 'none' && rosterMismatch && rosterRecoveryExhausted)) && (
+        <div className="quiet-panel">
+          <p role="alert">Your collection changed while loading. Refresh to see current groups and counts.</p>
+          <button type="button" className="btn btn-outline-primary action" onClick={retryRosterMismatch}>Try again</button>
         </div>
       )}
 
@@ -473,7 +629,7 @@ export function CollectionPage() {
         <search>
           <form action="/flashcards" method="get" onSubmit={submitFilter} className="field collection-search">
             <div className="collection-filter-controls">
-              {orgState.kind === 'loaded' && orgIndex && (
+              {selectorOrg && selectorOrgIndex && (
                 <div className="field collection-scope-field">
                   <label htmlFor="collection-scope" className="form-label">Group</label>
                   <select
@@ -484,32 +640,51 @@ export function CollectionPage() {
                     onChange={(event) => setDraft((current) => ({ ...current, scopeValue: event.target.value }))}
                   >
                     <option value="">All cards</option>
-                    <option value="unfiled">{`Unfiled (${unfiledCount(list?.total ?? 0, orgIndex)})`}</option>
-                    {orgState.data.folders.length > 0 && (
+                    <option value="unfiled">
+                      {countsReady && list
+                        ? `Unfiled (${unfiledCount(list.total, selectorOrgIndex)})`
+                        : 'Unfiled'}
+                    </option>
+                    {selectorOrg.folders.length > 0 && (
                       <optgroup label="Folders">
-                        {orgState.data.folders.map((folder) => (
-                          <option key={folder.id} value={`folder:${folder.id}`}>
-                            {`${folder.name} (${orgIndex.folderCardCounts.get(folder.id) ?? 0})`}
-                          </option>
-                        ))}
+                        {selectorOrg.folders.map((folder) => {
+                          const label = formatGroupDisplayName('folder', folder);
+                          return (
+                            <option key={folder.id} value={`folder:${folder.id}`}>
+                              {countsReady
+                                ? `${label} (${selectorOrgIndex.folderCardCounts.get(folder.id) ?? 0})`
+                                : label}
+                            </option>
+                          );
+                        })}
                       </optgroup>
                     )}
-                    {orgState.data.decks.length > 0 && (
+                    {selectorOrg.decks.length > 0 && (
                       <optgroup label="Decks">
-                        {orgState.data.decks.map((deck) => (
-                          <option key={deck.id} value={`deck:${deck.id}`}>
-                            {`${formatDeckQualifiedName(deck, orgIndex.foldersById)} (${orgIndex.deckCardCounts.get(deck.id) ?? 0})`}
-                          </option>
-                        ))}
+                        {selectorOrg.decks.map((deck) => {
+                          const label = formatDeckQualifiedName(deck, selectorOrgIndex.foldersById);
+                          return (
+                            <option key={deck.id} value={`deck:${deck.id}`}>
+                              {countsReady
+                                ? `${label} (${selectorOrgIndex.deckCardCounts.get(deck.id) ?? 0})`
+                                : label}
+                            </option>
+                          );
+                        })}
                       </optgroup>
                     )}
-                    {orgState.data.categories.length > 0 && (
+                    {selectorOrg.categories.length > 0 && (
                       <optgroup label="Categories">
-                        {orgState.data.categories.map((category) => (
-                          <option key={category.id} value={`category:${category.id}`}>
-                            {`${category.name} (${orgIndex.categoryCardCounts.get(category.id) ?? 0})`}
-                          </option>
-                        ))}
+                        {selectorOrg.categories.map((category) => {
+                          const label = formatGroupDisplayName('category', category);
+                          return (
+                            <option key={category.id} value={`category:${category.id}`}>
+                              {countsReady
+                                ? `${label} (${selectorOrgIndex.categoryCardCounts.get(category.id) ?? 0})`
+                                : label}
+                            </option>
+                          );
+                        })}
                       </optgroup>
                     )}
                   </select>
@@ -554,9 +729,13 @@ export function CollectionPage() {
 
       {viewState === 'scoped-org-failed' && (
         <div className="quiet-panel">
-          <p role="alert">We couldn't load groups for this view.</p>
+          <p role="alert">
+            {postSaveRefresh
+              ? "Organization saved. We couldn't refresh your groups for this view."
+              : "We couldn't load groups for this view."}
+          </p>
           <div className="collection-actions">
-            <button type="button" className="btn btn-outline-primary action" onClick={reloadOrganizationOnly}>
+            <button type="button" className="btn btn-outline-primary action" onClick={reloadFailedOrg}>
               Try again
             </button>
             <Link className="btn btn-outline-primary action" to={allCardsTarget} onClick={clearScope}>
@@ -568,8 +747,12 @@ export function CollectionPage() {
 
       {viewState === 'cards-failed' && (
         <div className="quiet-panel">
-          <p role="alert">We couldn't load your flashcards.</p>
-          <button type="button" className="btn btn-outline-primary action" onClick={reloadCardsOnly}>Try again</button>
+          <p role="alert">
+            {postSaveRefresh
+              ? "Organization saved. We couldn't refresh your cards."
+              : "We couldn't load your flashcards."}
+          </p>
+          <button type="button" className="btn btn-outline-primary action" onClick={reloadFailedCards}>Try again</button>
         </div>
       )}
 
@@ -644,7 +827,10 @@ export function CollectionPage() {
               ? formatDeckQualifiedName(savedDeck, orgIndex.foldersById)
               : undefined;
             const savedCategoryNames = (assignment?.categoryIds ?? [])
-              .map((categoryId) => orgIndex?.categoriesById.get(categoryId)?.name)
+              .map((categoryId) => {
+                const category = orgIndex?.categoriesById.get(categoryId);
+                return category ? formatGroupDisplayName('category', category) : undefined;
+              })
               .filter((name): name is string => Boolean(name));
 
             return (
@@ -654,12 +840,12 @@ export function CollectionPage() {
                 confirmation={activePanel?.kind === 'delete' && activePanel.id === card.id ? activePanel : undefined}
                 organize={activePanel?.kind === 'organize' && activePanel.id === card.id ? activePanel : undefined}
                 panelPending={panelPending}
-                organizationLoaded={orgState.kind === 'loaded'}
+                organizationLoaded={Boolean(effectiveOrgData)}
                 savedDeckLabel={savedDeckLabel}
                 savedCategoryNames={savedCategoryNames}
-                decks={orgState.kind === 'loaded' ? orgState.data.decks : []}
+                decks={effectiveOrgData?.decks ?? []}
                 foldersById={orgIndex?.foldersById ?? new Map()}
-                categories={orgState.kind === 'loaded' ? orgState.data.categories : []}
+                categories={effectiveOrgData?.categories ?? []}
                 organizeButtonRef={(el) => {
                   if (el) organizeButtonRefs.current.set(card.id, el);
                   else organizeButtonRefs.current.delete(card.id);

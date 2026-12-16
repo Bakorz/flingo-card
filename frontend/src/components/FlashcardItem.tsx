@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { FlashcardDetails, hasFlashcardDetails } from './FlashcardDetails';
 import type { Flashcard } from '../types/flashcard';
 import type { Category, Deck, Folder } from '../types/organization';
-import { formatDeckQualifiedName } from '../utils/organization';
+import { formatDeckQualifiedName, formatGroupDisplayName } from '../utils/organization';
 
 export type DeleteConfirmation = {
   id: number;
@@ -231,7 +231,7 @@ export function FlashcardItem({
                         disabled={organize.phase !== 'ready'}
                         onChange={() => onToggleOrganizeCategory(category.id)}
                       />
-                      <label htmlFor={checkboxId} className="group-name">{category.name}</label>
+                      <label htmlFor={checkboxId} className="group-name">{formatGroupDisplayName('category', category)}</label>
                     </div>
                   );
                 })

@@ -19,7 +19,7 @@ export type Flashcard = Pick<FlashcardDraft, 'term' | 'pronunciation' | 'meaning
   notes: string | null;
 };
 
-export type FlashcardList = { items: Flashcard[]; total: number };
+export type FlashcardList = { items: Flashcard[]; total: number; cardSetVersion?: string };
 export type FieldErrors = Partial<Record<keyof FlashcardDraft, string>>;
 
 export type AiStatus =
