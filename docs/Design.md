@@ -218,6 +218,15 @@ The sketch shows a selection after review in a strict two-step flow: once drafts
 
 The example cards illustrate the layout. They must not be inserted into a new learner's database.
 
+## Sprint 3.1 recovery and refresh
+
+**Implemented and verified against the [Sprint 3.1 stabilization requirements](Sprint.md#sprint-31-acceptance-checks).**
+
+- **Blank name on create or rename:** Focus the name field and show the server's inline validation message. Keep the form editable; clear stale form-level alerts so the UI does not show a success notice or ask the learner to reload for a known refusal.
+- **Already saved blank name:** Keep other groups usable. Give the affected group a temporary, distinguishable label such as **Unnamed category #12** (similarly **Unnamed folder #12** and **Unnamed deck #12**) wherever its name is needed across Manage groups, Browse Group options, card tags, inline Organize, and scoped Study headings. In Manage groups, explain (`Needs a name. Choose Rename to set one.` or `Needs a name. Choose Edit to set one.`) and use the existing rename/edit action. Initialize the Rename/Edit input to `""` so the temporary label is never saved automatically or treated as an editable default. Cancel/`Escape` preserves the original group and every assignment. After a confirmed rename, use its new name throughout.
+- **After saving organization:** Keep search and group selection. Announce confirmed success (`Organization updated.`) separately from a failed refresh (e.g. `Organization saved. We couldn't refresh your cards.`, `Organization saved. We couldn't refresh your groups.`, or `Organization saved. We couldn't refresh your groups for this view.`) and offer a read-only retry without replaying the PUT. Post-save refresh and retry re-pair both reads so cards, group counts, and scoped Study use the same roster. Wait until both refreshed reads settle before restoring focus to the card's **Organize** button or the results heading. If the write itself is unconfirmed, retain the existing warning, selections, and read-only **Refresh collection** recovery instead.
+- **When another client changes the card roster during a refresh:** Never render counts or Study membership from a card list paired with a different organization snapshot. Re-fetch both sources at most once without replaying the save. If the roster still differs, show `Your collection changed while loading. Refresh to see current groups and counts.` with a read-only **Try again**; keep the confirmed save notice and avoid an empty-collection or failed-save message. A later compatible pair clears the notice. The same paired-read check applies to scoped Study before it starts a session.
+
 ## Sprint 3 organization and scoped Study
 
 **Implemented in Sprint 3 ([US-16–US-19](Sprint.md#sprint-3-backlog)).** Keep the Blue Hour Lemon palette, vocabulary-first card layout, and **New flashcard** as the collection's primary action.

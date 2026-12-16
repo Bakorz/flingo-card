@@ -85,12 +85,20 @@ export function StudyPage() {
     }
 
     const activeScope = parsedScope.scope;
-    Promise.all([
+    const readPair = () => Promise.all([
       listFlashcards(controller.signal),
       getOrganization(controller.signal),
-    ]).then(
-      ([{ items }, org]) => {
+    ]);
+    readPair().then((pair) => {
+      if (!controller.signal.aborted && pair[0].cardSetVersion !== pair[1].cardSetVersion) return readPair();
+      return pair;
+    }).then(
+      ([{ items, cardSetVersion }, org]) => {
         if (controller.signal.aborted) return;
+        if (cardSetVersion !== org.cardSetVersion) {
+          setState({ kind: 'failed', scopeKey });
+          return;
+        }
         const orgIndex = buildOrganizationIndex(org);
         const resolved = resolveScope(activeScope, orgIndex);
         if (!resolved.exists) {

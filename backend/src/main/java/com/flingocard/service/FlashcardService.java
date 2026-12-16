@@ -77,7 +77,8 @@ public class FlashcardService {
                     || foldForSearch(card.getPronunciation()).contains(needle)
                     || foldForSearch(card.getMeaning()).contains(needle)));
         }
-        return new FlashcardList(matches.map(FlashcardResponse::from).toList(), cards.size());
+        return new FlashcardList(matches.map(FlashcardResponse::from).toList(), cards.size(),
+                CardSetVersion.of(cards.stream().mapToLong(Flashcard::getId)));
     }
 
     private static String foldForSearch(String value) {

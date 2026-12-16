@@ -25,6 +25,7 @@ export type OrganizationData = {
   decks: Deck[];
   categories: Category[];
   assignments: FlashcardAssignment[];
+  cardSetVersion?: string;
 };
 
 export type Scope =

@@ -9,6 +9,35 @@ import type {
   Scope,
 } from '../types/organization';
 
+export type GroupKind = 'folder' | 'deck' | 'category';
+
+const ISO_CONTROL_PATTERN = /\p{Cc}/u;
+const BOUNDARY_WHITESPACE_PATTERN = /^[\p{Zs}\p{Zl}\p{Zp}\uFEFF]+|[\p{Zs}\p{Zl}\p{Zp}\uFEFF]+$/gu;
+
+export function hasIsoControl(value: string): boolean {
+  return ISO_CONTROL_PATTERN.test(value);
+}
+
+export function trimGroupNameBoundary(value: string): string {
+  return value.replace(BOUNDARY_WHITESPACE_PATTERN, '');
+}
+
+export function isValidGroupName(value: unknown): value is string {
+  return typeof value === 'string' && !hasIsoControl(value) && trimGroupNameBoundary(value).length > 0;
+}
+
+export function isReadableGroupName(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && !hasIsoControl(value);
+}
+
+export function isBlankGroupName(value: string): boolean {
+  return trimGroupNameBoundary(value).length === 0;
+}
+
+export function formatGroupDisplayName(groupType: GroupKind, group: { id: number; name: string }): string {
+  return isBlankGroupName(group.name) ? `Unnamed ${groupType} #${group.id}` : group.name;
+}
+
 export type OrganizationIndex = {
   foldersById: Map<number, Folder>;
   decksById: Map<number, Deck>;
@@ -57,9 +86,10 @@ export function formatDeckQualifiedName(
   deck: Deck,
   foldersById: ReadonlyMap<number, Folder>,
 ): string {
-  if (deck.folderId === null) return deck.name;
+  const deckName = formatGroupDisplayName('deck', deck);
+  if (deck.folderId === null) return deckName;
   const folder = foldersById.get(deck.folderId);
-  return folder ? `${deck.name} · ${folder.name}` : deck.name;
+  return folder ? `${deckName} · ${formatGroupDisplayName('folder', folder)}` : deckName;
 }
 
 export function buildOrganizationIndex(data: OrganizationData): OrganizationIndex {
@@ -134,14 +164,14 @@ export function resolveScope(scope: Scope, index: OrganizationIndex): ResolvedSc
   }
   if (scope.kind === 'folder') {
     const folder = index.foldersById.get(scope.id);
-    return folder ? { exists: true, scope, raw, label: folder.name } : { exists: false };
+    return folder ? { exists: true, scope, raw, label: formatGroupDisplayName('folder', folder) } : { exists: false };
   }
   if (scope.kind === 'deck') {
     const deck = index.decksById.get(scope.id);
-    return deck ? { exists: true, scope, raw, label: deck.name } : { exists: false };
+    return deck ? { exists: true, scope, raw, label: formatGroupDisplayName('deck', deck) } : { exists: false };
   }
   const category = index.categoriesById.get(scope.id);
-  return category ? { exists: true, scope, raw, label: category.name } : { exists: false };
+  return category ? { exists: true, scope, raw, label: formatGroupDisplayName('category', category) } : { exists: false };
 }
 
 export function scopeCardCount(scope: Scope, totalCards: number, index: OrganizationIndex): number {

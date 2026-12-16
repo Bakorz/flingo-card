@@ -190,9 +190,19 @@ class OrganizationUpgradePostgresIT {
                     HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/organization")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertThat(orgResp.statusCode()).isEqualTo(200);
+            String roster = cardsBody.path("cardSetVersion").asString();
+            assertThat(roster).matches("[0-9a-f]{64}");
             assertThat(json.readTree(orgResp.body())).isEqualTo(json.readTree("""
-                    {"folders":[],"decks":[],"categories":[],"assignments":[]}
-                    """));
+                    {"folders":[],"decks":[],"categories":[],"assignments":[],"cardSetVersion":"%s"}
+                    """.formatted(roster)));
+
+            var search = client.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/flashcards?q=shui")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(search.statusCode()).isEqualTo(200);
+            JsonNode searchBody = json.readTree(search.body());
+            assertThat(searchBody.path("items").size()).isEqualTo(1);
+            assertThat(searchBody.path("cardSetVersion").asString()).isEqualTo(roster);
         }
 
         // Verify trigger creation remains impossible for flingocard_app.

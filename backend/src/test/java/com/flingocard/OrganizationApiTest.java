@@ -18,10 +18,13 @@ import com.flingocard.service.ResourceNotFoundException;
 import com.flingocard.service.ValidationException;
 import jakarta.servlet.http.Cookie;
 import java.sql.SQLException;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration;
@@ -82,7 +85,7 @@ class OrganizationApiTest {
                 List.of(new FolderResponse(1L, "HSK 1")),
                 List.of(new DeckResponse(10L, "Lesson 1", 1L)),
                 List.of(new CategoryResponse(20L, "Drinks")),
-                List.of()));
+                List.of(), "roster-version"));
 
         mvc.perform(get("/api/organization"))
                 .andExpect(status().isOk())
@@ -91,7 +94,8 @@ class OrganizationApiTest {
                           "folders": [{"id": 1, "name": "HSK 1"}],
                           "decks": [{"id": 10, "name": "Lesson 1", "folderId": 1}],
                           "categories": [{"id": 20, "name": "Drinks"}],
-                          "assignments": []
+                          "assignments": [],
+                          "cardSetVersion": "roster-version"
                         }
                         """, JsonCompareMode.STRICT))
                 .andExpect(cookie().doesNotExist("JSESSIONID"));
@@ -250,5 +254,89 @@ class OrganizationApiTest {
         writeWithCsrf(HttpMethod.PUT, "/api/flashcards/42/organization", "{\"deckId\":null,\"categoryIds\":[],\"extra\":1}")
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+    }
+
+    static Stream<String> malformedOrganizationPayloads() {
+        return Stream.of(
+                "{}",
+                "{\"categoryIds\":[1]}",
+                "{\"deckId\":1}",
+                "{\"deckId\":null}",
+                "{\"deckId\":1.7,\"categoryIds\":[]}",
+                "{\"deckId\":1.0,\"categoryIds\":[]}",
+                "{\"deckId\":1e1,\"categoryIds\":[]}",
+                "{\"deckId\":1,\"categoryIds\":[1.9]}",
+                "{\"deckId\":1,\"categoryIds\":[1.0]}",
+                "{\"deckId\":1,\"categoryIds\":[1e1]}",
+                "{\"deckId\":\"1\",\"categoryIds\":[]}",
+                "{\"deckId\":1,\"categoryIds\":[\"1\"]}",
+                "{\"deckId\":true,\"categoryIds\":[]}",
+                "{\"deckId\":false,\"categoryIds\":[]}",
+                "{\"deckId\":1,\"categoryIds\":[true]}",
+                "{\"deckId\":1,\"categoryIds\":[false]}",
+                "{\"deckId\":9223372036854775808,\"categoryIds\":[]}",
+                "{\"deckId\":-9223372036854775809,\"categoryIds\":[]}",
+                "{\"deckId\":1,\"categoryIds\":[9223372036854775808]}",
+                "{\"deckId\":1,\"categoryIds\":1}",
+                "{\"deckId\":1,\"categoryIds\":\"1\"}",
+                "{\"deckId\":1,\"categoryIds\":true}",
+                "{\"deckId\":1,\"categoryIds\":{}}",
+                "{\"deckId\":{},\"categoryIds\":[]}",
+                "{\"deckId\":[],\"categoryIds\":[]}",
+                "{\"deckId\":1,\"categoryIds\":[{}]}",
+                "{\"deckId\":1,\"categoryIds\":[[]]}",
+                "{\"deckId\":1,\"deckId\":2,\"categoryIds\":[]}",
+                "{\"deckId\":1,\"categoryIds\":[],\"categoryIds\":[2]}",
+                "null",
+                "[]",
+                "123",
+                "\"hello\"",
+                "",
+                "{\"deckId\":null,\"categoryIds\":[]} {}",
+                "{\"deckId\":null,\"categoryIds\":[]} 1",
+                "{\"deckId\":null,\"categoryIds\":[],\"extra\":1}");
+    }
+
+    @ParameterizedTest
+    @MethodSource("malformedOrganizationPayloads")
+    void cardOrganizationEndpointRejectsMalformedTypesMissingFieldsDuplicatesAndOverflow(String body)
+            throws Exception {
+        writeWithCsrf(HttpMethod.PUT, "/api/flashcards/42/organization", body)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.fieldErrors").isMap())
+                .andExpect(jsonPath("$.fieldErrors").isEmpty());
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void cardOrganizationEndpointForwardsNullCategoryListNullElementsAndSigned64BitBoundsToService()
+            throws Exception {
+        when(service.replaceFlashcardOrganization(42L, new FlashcardOrganizationRequest(1L, null)))
+                .thenThrow(new ValidationException(Map.of("categoryIds", "Category IDs are required.")));
+        writeWithCsrf(HttpMethod.PUT, "/api/flashcards/42/organization", "{\"deckId\":1,\"categoryIds\":null}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.fieldErrors.categoryIds").value("Category IDs are required."));
+
+        var listWithNull = Collections.singletonList((Long) null);
+        when(service.replaceFlashcardOrganization(42L, new FlashcardOrganizationRequest(1L, listWithNull)))
+                .thenThrow(new ValidationException(Map.of("categoryIds", "Choose valid categories.")));
+        writeWithCsrf(HttpMethod.PUT, "/api/flashcards/42/organization", "{\"deckId\":1,\"categoryIds\":[null]}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.fieldErrors.categoryIds").value("Choose valid categories."));
+
+        var boundaryReq = new FlashcardOrganizationRequest(Long.MAX_VALUE, List.of(Long.MIN_VALUE));
+        when(service.replaceFlashcardOrganization(42L, boundaryReq))
+                .thenThrow(new ValidationException(Map.of("categoryIds", "Choose valid categories.")));
+        writeWithCsrf(
+                HttpMethod.PUT,
+                "/api/flashcards/42/organization",
+                "{\"deckId\":9223372036854775807,\"categoryIds\":[-9223372036854775808]}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.fieldErrors.categoryIds").value("Choose valid categories."));
+        verify(service).replaceFlashcardOrganization(42L, boundaryReq);
     }
 }

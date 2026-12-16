@@ -29,6 +29,8 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import static com.flingocard.service.OrganizationNameNormalizer.BOUNDARY_WHITESPACE;
+
 @Service
 public class OrganizationService {
     private final FolderRepository folderRepository;
@@ -50,7 +52,7 @@ public class OrganizationService {
         this.namedJdbc = namedJdbc;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public OrganizationResponse read() {
         List<FolderResponse> folders = folderRepository.findAllByOrderByComparisonKeyAscIdAsc()
                 .stream().map(FolderResponse::from).toList();
@@ -60,10 +62,14 @@ public class OrganizationService {
                 .stream().map(CategoryResponse::from).toList();
 
         Map<Long, MutableAssignment> byCard = new TreeMap<>();
-        jdbc.query("SELECT id, deck_id FROM flashcards WHERE deck_id IS NOT NULL ORDER BY id ASC", rs -> {
+        var cardIds = java.util.stream.LongStream.builder();
+        jdbc.query("SELECT id, deck_id FROM flashcards ORDER BY id ASC", rs -> {
             long flashcardId = rs.getLong("id");
-            long deckId = rs.getLong("deck_id");
-            byCard.put(flashcardId, new MutableAssignment(deckId));
+            cardIds.add(flashcardId);
+            Long deckId = rs.getObject("deck_id", Long.class);
+            if (deckId != null) {
+                byCard.put(flashcardId, new MutableAssignment(deckId));
+            }
         });
         jdbc.query("SELECT flashcard_id, category_id FROM flashcard_categories ORDER BY flashcard_id ASC, category_id ASC",
                 rs -> {
@@ -81,13 +87,13 @@ public class OrganizationService {
                         List.copyOf(entry.getValue().categoryIds)))
                 .toList();
 
-        return new OrganizationResponse(folders, decks, categories, assignments);
+        return new OrganizationResponse(folders, decks, categories, assignments, CardSetVersion.of(cardIds.build()));
     }
 
     @Transactional
     public FolderResponse createFolder(FolderRequest request) {
         NormalizedName normalized = validateGroupName(request.name(), "folder", false);
-        if (folderRepository.existsByComparisonKey(normalized.comparisonKey())) {
+        if (folderRepository.hasNameConflict(normalized.comparisonKey(), BOUNDARY_WHITESPACE, null)) {
             throw new NameConflictException("A folder with this name already exists.");
         }
         return FolderResponse.from(
@@ -98,7 +104,7 @@ public class OrganizationService {
     public FolderResponse updateFolder(long id, FolderRequest request) {
         NormalizedName normalized = validateGroupName(request.name(), "folder", false);
         Folder folder = folderRepository.findById(id).orElseThrow(ResourceNotFoundException::new);
-        if (folderRepository.existsByComparisonKeyAndIdNot(normalized.comparisonKey(), id)) {
+        if (folderRepository.hasNameConflict(normalized.comparisonKey(), BOUNDARY_WHITESPACE, id)) {
             throw new NameConflictException("A folder with this name already exists.");
         }
         folder.rename(normalized.displayName(), normalized.comparisonKey());
@@ -117,7 +123,7 @@ public class OrganizationService {
         if (request.folderId() != null && !folderRepository.existsById(request.folderId())) {
             throw new ResourceNotFoundException();
         }
-        if (deckRepository.existsByComparisonKey(normalized.comparisonKey())) {
+        if (deckRepository.hasNameConflict(normalized.comparisonKey(), BOUNDARY_WHITESPACE, null)) {
             throw new NameConflictException("A deck with this name already exists.");
         }
         return DeckResponse.from(deckRepository.saveAndFlush(
@@ -131,7 +137,7 @@ public class OrganizationService {
         if (request.folderId() != null && !folderRepository.existsById(request.folderId())) {
             throw new ResourceNotFoundException();
         }
-        if (deckRepository.existsByComparisonKeyAndIdNot(normalized.comparisonKey(), id)) {
+        if (deckRepository.hasNameConflict(normalized.comparisonKey(), BOUNDARY_WHITESPACE, id)) {
             throw new NameConflictException("A deck with this name already exists.");
         }
         deck.update(normalized.displayName(), normalized.comparisonKey(), request.folderId());
@@ -147,7 +153,7 @@ public class OrganizationService {
     @Transactional
     public CategoryResponse createCategory(CategoryRequest request) {
         NormalizedName normalized = validateGroupName(request.name(), "category", false);
-        if (categoryRepository.existsByComparisonKey(normalized.comparisonKey())) {
+        if (categoryRepository.hasNameConflict(normalized.comparisonKey(), BOUNDARY_WHITESPACE, null)) {
             throw new NameConflictException("A category with this name already exists.");
         }
         return CategoryResponse.from(
@@ -158,7 +164,7 @@ public class OrganizationService {
     public CategoryResponse updateCategory(long id, CategoryRequest request) {
         NormalizedName normalized = validateGroupName(request.name(), "category", false);
         Category category = categoryRepository.findById(id).orElseThrow(ResourceNotFoundException::new);
-        if (categoryRepository.existsByComparisonKeyAndIdNot(normalized.comparisonKey(), id)) {
+        if (categoryRepository.hasNameConflict(normalized.comparisonKey(), BOUNDARY_WHITESPACE, id)) {
             throw new NameConflictException("A category with this name already exists.");
         }
         category.rename(normalized.displayName(), normalized.comparisonKey());
