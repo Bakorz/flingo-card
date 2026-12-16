@@ -3,13 +3,14 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
-import { ApiError, UnconfirmedWriteError, createFlashcard, getAiStatus, listFlashcards } from './services/api';
+import { ApiError, UnconfirmedWriteError, createFlashcard, getAiStatus, getOrganization, listFlashcards } from './services/api';
 import type { Flashcard } from './types/flashcard';
 
 vi.mock('./services/api', async (importOriginal) => ({
   ...await importOriginal<typeof import('./services/api')>(),
   createFlashcard: vi.fn(),
   getAiStatus: vi.fn(),
+  getOrganization: vi.fn(),
   listFlashcards: vi.fn(),
 }));
 
@@ -34,6 +35,7 @@ function show(path = '/') {
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(getAiStatus).mockResolvedValue({ enabled: false });
+  vi.mocked(getOrganization).mockResolvedValue({ folders: [], decks: [], categories: [], assignments: [] });
   vi.mocked(listFlashcards).mockResolvedValue(empty);
 });
 

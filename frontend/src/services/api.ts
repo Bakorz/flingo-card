@@ -6,6 +6,13 @@ import type {
   FlashcardList,
   GenerateDraftsResponse,
 } from '../types/flashcard';
+import type {
+  Category,
+  Deck,
+  FlashcardAssignment,
+  Folder,
+  OrganizationData,
+} from '../types/organization';
 
 type CsrfToken = { headerName: string; token: string };
 let csrfBootstrap: Promise<CsrfToken> | undefined;
@@ -56,18 +63,58 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+function isPositiveSafeInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
 function isNonBlankText(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
+function isStringRecord(value: unknown): value is Record<string, string> {
+  return isRecord(value) && Object.values(value).every((field) => typeof field === 'string');
+}
+
 function isCreatedCard(value: unknown): value is Flashcard {
-  if (!isRecord(value) || typeof value.id !== 'number' || !Number.isSafeInteger(value.id) || value.id <= 0) {
+  if (!isRecord(value) || !isPositiveSafeInt(value.id)) {
     return false;
   }
   return ['term', 'pronunciation', 'meaning', 'languageCode', 'createdAt', 'updatedAt']
     .every((key) => isNonBlankText(value[key]))
     && ['exampleSentence', 'exampleSentencePinyin', 'sentenceTranslation', 'notes']
       .every((key) => value[key] === null || typeof value[key] === 'string');
+}
+
+function isFolder(value: unknown): value is Folder {
+  return isRecord(value) && isPositiveSafeInt(value.id) && isNonBlankText(value.name);
+}
+
+function isDeck(value: unknown): value is Deck {
+  return isRecord(value)
+    && isPositiveSafeInt(value.id)
+    && isNonBlankText(value.name)
+    && (value.folderId === null || isPositiveSafeInt(value.folderId));
+}
+
+function isCategory(value: unknown): value is Category {
+  return isRecord(value) && isPositiveSafeInt(value.id) && isNonBlankText(value.name);
+}
+
+function isAssignment(value: unknown): value is FlashcardAssignment {
+  return isRecord(value)
+    && isPositiveSafeInt(value.flashcardId)
+    && (value.deckId === null || isPositiveSafeInt(value.deckId))
+    && Array.isArray(value.categoryIds)
+    && value.categoryIds.every(isPositiveSafeInt)
+    && new Set(value.categoryIds).size === value.categoryIds.length;
+}
+
+function isOrganizationData(value: unknown): value is OrganizationData {
+  return isRecord(value)
+    && Array.isArray(value.folders) && value.folders.every(isFolder)
+    && Array.isArray(value.decks) && value.decks.every(isDeck)
+    && Array.isArray(value.categories) && value.categories.every(isCategory)
+    && Array.isArray(value.assignments) && value.assignments.every(isAssignment);
 }
 
 async function readBatchReceipt(response: Response, submittedCount: number): Promise<BatchCreateFlashcardsResponse> {
@@ -82,12 +129,11 @@ async function readBatchReceipt(response: Response, submittedCount: number): Pro
       const error: unknown = await response.json();
       if (isRecord(error)) {
         const { code, message, fieldErrors } = error;
-        if (isNonBlankText(message) && isRecord(fieldErrors)
-          && Object.values(fieldErrors).every((field) => typeof field === 'string')
+        if (isNonBlankText(message) && isStringRecord(fieldErrors)
           && ((status === 400 && (code === 'VALIDATION_ERROR' || code === 'INVALID_REQUEST'))
             || (status === 500 && code === 'INTERNAL_ERROR')
             || (status === 503 && code === 'DATABASE_UNAVAILABLE'))) {
-          throw new ApiError(status, code, message, fieldErrors as Record<string, string>);
+          throw new ApiError(status, code, message, fieldErrors);
         }
       }
     }
@@ -101,6 +147,55 @@ async function readBatchReceipt(response: Response, submittedCount: number): Pro
     throw new Error('Invalid batch receipt.');
   }
   return { items: created };
+}
+
+async function throwIfDocumentedOrganizationError(
+  response: Response,
+  options: { allowConflict?: boolean; allowNotFound?: boolean },
+): Promise<never> {
+  const { status } = response;
+  if (status === 400 || status === 403 || status === 404 || status === 409 || status === 500 || status === 503) {
+    const error: unknown = await response.json();
+    if (isRecord(error)) {
+      const { code, message, fieldErrors } = error;
+      if (isNonBlankText(message) && isStringRecord(fieldErrors)
+        && ((status === 400 && (code === 'VALIDATION_ERROR' || code === 'INVALID_REQUEST'))
+          || (status === 403 && code === 'CSRF_INVALID')
+          || (options.allowNotFound && status === 404 && code === 'NOT_FOUND')
+          || (options.allowConflict && status === 409 && code === 'NAME_CONFLICT')
+          || (status === 500 && code === 'INTERNAL_ERROR')
+          || (status === 503 && code === 'DATABASE_UNAVAILABLE'))) {
+        throw new ApiError(status, code, message, fieldErrors);
+      }
+    }
+  }
+  throw new Error('Unexpected organization write response.');
+}
+
+async function readOrganizationReceipt<T>(
+  response: Response,
+  expectedStatus: 200 | 201,
+  validate: (value: unknown) => value is T,
+  errorOptions: { allowConflict?: boolean; allowNotFound?: boolean },
+): Promise<T> {
+  if (response.status !== expectedStatus) {
+    return throwIfDocumentedOrganizationError(response, errorOptions);
+  }
+  const receipt: unknown = await response.json();
+  if (!validate(receipt)) {
+    throw new Error('Invalid organization write receipt.');
+  }
+  return receipt;
+}
+
+async function readOrganizationDeleteReceipt(response: Response): Promise<void> {
+  if (response.status !== 204) {
+    return throwIfDocumentedOrganizationError(response, { allowNotFound: true });
+  }
+  const body = await response.text();
+  if (body.length > 0) {
+    throw new Error('Unexpected response body on 204 deletion.');
+  }
 }
 
 async function csrfToken() {
@@ -152,6 +247,112 @@ export function updateFlashcard(id: string, draft: FlashcardDraft) {
 
 export function deleteFlashcard(id: number) {
   return write<void>(flashcardPath(id), 'DELETE');
+}
+
+export function getOrganization(signal?: AbortSignal) {
+  return request<OrganizationData>('/api/organization', { signal }, async (response) => {
+    const data = await readResponse<unknown>(response);
+    if (!isOrganizationData(data)) {
+      throw new Error('Invalid organization response.');
+    }
+    return data;
+  });
+}
+
+export function createFolder(name: string) {
+  return write<Folder>('/api/folders', 'POST', { name }, {
+    redirect: 'error',
+    decode: (response) => readOrganizationReceipt(response, 201, isFolder, { allowConflict: true }),
+  });
+}
+
+export function updateFolder(id: number, name: string) {
+  return write<Folder>(`/api/folders/${encodeURIComponent(id)}`, 'PUT', { name }, {
+    redirect: 'error',
+    decode: (response) => readOrganizationReceipt(
+      response,
+      200,
+      (value): value is Folder => isFolder(value) && value.id === id,
+      { allowConflict: true, allowNotFound: true },
+    ),
+  });
+}
+
+export function deleteFolder(id: number) {
+  return write<void>(`/api/folders/${encodeURIComponent(id)}`, 'DELETE', undefined, {
+    redirect: 'error',
+    decode: readOrganizationDeleteReceipt,
+  });
+}
+
+export function createDeck(name: string, folderId: number | null) {
+  return write<Deck>('/api/decks', 'POST', { name, folderId }, {
+    redirect: 'error',
+    decode: (response) => readOrganizationReceipt(response, 201, isDeck, {
+      allowConflict: true,
+      allowNotFound: true,
+    }),
+  });
+}
+
+export function updateDeck(id: number, name: string, folderId: number | null) {
+  return write<Deck>(`/api/decks/${encodeURIComponent(id)}`, 'PUT', { name, folderId }, {
+    redirect: 'error',
+    decode: (response) => readOrganizationReceipt(
+      response,
+      200,
+      (value): value is Deck => isDeck(value) && value.id === id,
+      { allowConflict: true, allowNotFound: true },
+    ),
+  });
+}
+
+export function deleteDeck(id: number) {
+  return write<void>(`/api/decks/${encodeURIComponent(id)}`, 'DELETE', undefined, {
+    redirect: 'error',
+    decode: readOrganizationDeleteReceipt,
+  });
+}
+
+export function createCategory(name: string) {
+  return write<Category>('/api/categories', 'POST', { name }, {
+    redirect: 'error',
+    decode: (response) => readOrganizationReceipt(response, 201, isCategory, { allowConflict: true }),
+  });
+}
+
+export function updateCategory(id: number, name: string) {
+  return write<Category>(`/api/categories/${encodeURIComponent(id)}`, 'PUT', { name }, {
+    redirect: 'error',
+    decode: (response) => readOrganizationReceipt(
+      response,
+      200,
+      (value): value is Category => isCategory(value) && value.id === id,
+      { allowConflict: true, allowNotFound: true },
+    ),
+  });
+}
+
+export function deleteCategory(id: number) {
+  return write<void>(`/api/categories/${encodeURIComponent(id)}`, 'DELETE', undefined, {
+    redirect: 'error',
+    decode: readOrganizationDeleteReceipt,
+  });
+}
+
+export function updateFlashcardOrganization(
+  flashcardId: number,
+  payload: { deckId: number | null; categoryIds: number[] },
+) {
+  return write<FlashcardAssignment>(`/api/flashcards/${encodeURIComponent(flashcardId)}/organization`, 'PUT', payload, {
+    redirect: 'error',
+    decode: (response) => readOrganizationReceipt(
+      response,
+      200,
+      (value): value is FlashcardAssignment => isAssignment(value) && value.flashcardId === flashcardId,
+      { allowNotFound: true },
+    ),
+  });
 }
 
 export function getAiStatus(signal?: AbortSignal) {

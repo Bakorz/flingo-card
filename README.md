@@ -2,7 +2,9 @@
 
 A local Mandarin flashcard collection. Create, browse, search, edit, and delete cards. Study shows a Hanzi prompt first so you can recall the Pinyin and meaning before revealing them. Optional examples, example Pinyin, translations, and notes appear in card Details and after revealing an answer.
 
-**Available now:** [Sprint 1](docs/Sprint.md#sprint-1-record), [Sprint 2](docs/Sprint.md#sprint-2-record), and [Sprint 2.1 stabilization](docs/Sprint.md#sprint-21-verification) are complete. Manual collection management, search, and Study run completely offline with no account or AI key required. Optional Sprint 2 AI draft generation is **disabled by default** (`FLINGOCARD_AI_ENABLED=false`) and lets you request 1–5 editable Mandarin drafts, review and exclude cards in memory, and save only your selection in one PostgreSQL transaction.
+**Available now:** [Sprint 1](docs/Sprint.md#sprint-1-record), [Sprint 2](docs/Sprint.md#sprint-2-record), [Sprint 2.1 stabilization](docs/Sprint.md#sprint-21-verification), and [Sprint 3](docs/Sprint.md#sprint-3-verification) are complete. Manual collection management, search, Study, and group organization run completely offline with no account or AI key required. Optional Sprint 2 AI draft generation is **disabled by default** (`FLINGOCARD_AI_ENABLED=false`) and lets you request 1–5 editable Mandarin drafts, review and exclude cards in memory, and save only your selection in one PostgreSQL transaction.
+
+Sprint 3 adds one-level folders, single-deck membership, reusable categories, **Manage groups** (`/organize`), inline per-card organization, and group-scoped Browse and Study while keeping **Study all** and all manual and AI save flows unchanged (new cards start **Unfiled** with no categories).
 
 Sprint 2.1 keeps that workflow and fixes three reliability defects: Enter in a draft editor never submits the batch, malformed or uncertain save responses remain **unconfirmed** with edits preserved and **Check collection** available, and a response body that stalls past the deadline reports `504 AI_TIMEOUT`. Saving still requires an explicit button activation and never retries automatically.
 
@@ -40,12 +42,28 @@ Open [FlingoCard](http://127.0.0.1:5173/) and add a card. [Health through Vite](
 
 To shut down, stop the native processes and run `docker compose down` from the project root. The volume keeps the collection. Do not add `-v`. Database initialization runs only on an empty volume; editing `.env` does not change passwords on existing database roles.
 
+### Backup and restore (`pg_dump` / `pg_restore`)
+
+Before upgrading an existing `postgres_data` collection (such as applying Flyway `V3` to an existing V2 database) or moving machines, create a PostgreSQL custom-format backup while the `postgres` container is running:
+
+```sh
+docker compose exec -T postgres pg_dump -U flingocard_migrator -Fc flingocard > flingocard-backup.dump
+```
+
+Wait for `docker compose up -d --wait postgres` before running `pg_dump`, and store `.dump` files outside Git. To restore that backup into a fresh, empty database instance (with roles already provisioned by `database/init/01-provision-flingocard.sh`), restore using the schema-owner role without resetting a collection you still need:
+
+```sh
+docker compose exec -T postgres pg_restore -U flingocard_migrator -d flingocard --no-owner < flingocard-backup.dump
+```
+
+Never run `docker compose down -v` unless you intend to discard `postgres_data` permanently after verifying a backup.
+
 ## Verify changes
 
 | Where | Command | What it checks |
 | --- | --- | --- |
-| `backend/` | `./mvnw verify` | Java API, validation, Cookie CSRF, AI request/parser/provider contracts (`fake-ai` & mock HTTP, strictly offline without a key), atomic batch rollback, and Flyway/JPA round-trips against ephemeral PostgreSQL 17. Requires a running Docker daemon, not the development database. |
-| `frontend/` | `npm ci`, then `npm test` and `npm run build` | Component, draft-review, recovery, and API-client regressions, TypeScript checking, and the Vite production build. |
+| `backend/` | `./mvnw verify` | Java API, validation, Cookie CSRF, AI request/parser/provider contracts (`fake-ai` & mock HTTP, strictly offline without a key), atomic batch and card-organization rollback, group CRUD/uniqueness/deletion safety, and Flyway V1–V3 / populated V2 → V3 upgrade + privilege checks against ephemeral PostgreSQL 17. Requires a running Docker daemon, not the development database. |
+| `frontend/` | `npm ci`, then `npm test` and `npm run build` | Component, organization, scoped Browse/Study, draft-review, recovery, and API-client regressions, TypeScript checking, and the Vite production build. |
 
 The Vite build and executable backend JAR are separate; serving the bundled frontend from the JAR is not part of these releases. Manual CRUD, search, and Study need no internet connection at runtime once the container image, dependencies, and tools are installed. First-time setup and test image pulls may need internet access.
 
@@ -94,4 +112,13 @@ Start PostgreSQL, run the backend with `SPRING_PROFILES_ACTIVE=fake-ai` and `FLI
 4. Choose **Study all 3** and step through the cards alongside `水`. Then open **Generate drafts** again, generate `"five-card"`, and click **Discard drafts** — confirm the collection count stays `3 cards`.
 5. Stop the backend and restart it without `fake-ai` (`FLINGOCARD_AI_ENABLED=false`). Confirm **Generate drafts** disappears and creating, searching, and studying cards still work offline.
 
-See the [Sprint 1 acceptance matrix](docs/Sprint.md#acceptance-matrix), [Sprint 2 acceptance checks](docs/Sprint.md#sprint-2-acceptance-checks), and [Sprint 2.1 acceptance checks](docs/Sprint.md#stabilization-acceptance-checks) for full verification details, or review [PRD](docs/PRD.md), [Design](docs/Design.md), [Architecture](docs/Architecture.md), and the [contributor guide](docs/Agents.md).
+## Sprint 3 walkthrough (offline organization and scoped Study)
+
+Use disposable data or cards you are willing to organize. With PostgreSQL, backend, and Vite running:
+
+1. Open `/flashcards` and follow **Manage groups** (`/organize`). Create folder **HSK 1**, then create **Lesson 1** and **Lesson 2** inside **HSK 1**, plus categories **Drinks** and **Nouns**. Try creating a deck named `Unfiled` or a case/accent equivalent duplicate: the inline field error rejects it while keeping your entry focused.
+2. Return to `/flashcards` containing `水 · shuǐ · water`, `茶 · chá · tea`, and `绿 · lǜ · green` (leaving `绿` unfiled). On `水`, click **Organize**, assign deck **Lesson 1 · HSK 1** plus categories **Drinks** and **Nouns**, and save. On `茶`, assign **Lesson 2 · HSK 1** and **Drinks**. Refresh `/organize` and verify **HSK 1** reports `2 decks · 2 cards`.
+3. In Browse, choose **Drinks (2)** from **Group**, type `shui`, and click **Search**. Only `水` appears under the matches while the action bar offers **Study Drinks (2)** with a note that it studies the full group. Open **Study Drinks (2)** to see `Study — Drinks`, a Hanzi-only front prompt, **Shuffle** scoped to those two cards, and **Back to my flashcards** restoring your filtered Browse view.
+4. Browse **HSK 1 (2)**, **Lesson 1 · HSK 1 (1)**, and **Unfiled (1)**, test **Clear search** (keeps the group) and **All cards** (keeps your query), and verify **Study all** (`/study`) always covers all cards independently. Remove **Lesson 2** or **HSK 1** on `/organize` after confirming the non-destructive impact notice and verify no cards are lost.
+
+See the [Sprint 1 acceptance matrix](docs/Sprint.md#acceptance-matrix), [Sprint 2 acceptance checks](docs/Sprint.md#sprint-2-acceptance-checks), [Sprint 2.1 acceptance checks](docs/Sprint.md#stabilization-acceptance-checks), and [Sprint 3 acceptance checks](docs/Sprint.md#sprint-3-acceptance-checks) for full verification details, or review [PRD](docs/PRD.md), [Design](docs/Design.md), [Architecture](docs/Architecture.md), and the [contributor guide](docs/Agents.md).

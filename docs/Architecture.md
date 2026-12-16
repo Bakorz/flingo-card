@@ -1,8 +1,8 @@
 # FlingoCard — Application architecture
 
-**Current:** Native React and Spring Boot, Docker Compose for PostgreSQL only. Sprint 1 provides create, browse, search, edit, delete, and read-only Study. Sprint 2 adds the [AI draft and transactional batch contract](#sprint-2-contract); Sprint 2.1 stabilizes explicit save activation, batch receipt validation, and provider timeouts without changing the routes or schema.
+**Current:** Native React and Spring Boot, Docker Compose for PostgreSQL only. Sprint 1 provides create, browse, search, edit, delete, and read-only Study. Sprint 2 adds the [AI draft and transactional batch contract](#sprint-2-contract); Sprint 2.1 stabilizes explicit save activation, batch receipt validation, and provider timeouts; Sprint 3 adds the [organization schema, group CRUD, card assignment, and scoped Study contract](#sprint-3-organization-contract).
 
-[Product requirements](PRD.md) · [Screen behavior](Design.md) · [Implementation sequence](Sprint.md) · [Working agreements](Agents.md)
+[Product requirements](PRD.md) · [Screen behavior](Design.md) · [Implementation sequence](Sprint.md) · [Working agreements](Agents.md) · [Sprint 3 contract](#sprint-3-organization-contract)
 
 ## System boundaries
 
@@ -31,7 +31,7 @@ Backend integration tests (./mvnw verify)
 | --- | --- |
 | Frontend | React, TypeScript, Vite, `react-router-dom`, npm, Bootstrap 5 CSS-only (imported via npm for offline use; no Bootstrap JS), and local styles. React owns navigation, forms, feedback, and in-memory study state. |
 | Backend | Java 21, Maven wrapper, Spring Boot Web (REST controllers), Jakarta Bean Validation, Spring Security (stateless Cookie CSRF), Flyway, and embedded Tomcat. |
-| Persistence | Spring Data JPA, Hibernate (`ddl-auto=validate`, `open-in-view=false`), Flyway migrations (`V1__initial_schema.sql`, `V2__add_example_sentence_pinyin.sql`), PostgreSQL JDBC driver, and the Spring Boot-managed connection pool. Services own transactions. |
+| Persistence | Spring Data JPA, Hibernate (`ddl-auto=validate`, `open-in-view=false`), Flyway migrations (`V1__initial_schema.sql`, `V2__add_example_sentence_pinyin.sql`, `V3__add_organization_groups.sql`), PostgreSQL JDBC driver, and the Spring Boot-managed connection pool. Services own transactions. |
 | Verification | Vitest and React Testing Library for the UI; JUnit, MockMvc, and Testcontainers (`postgres:17`) for Java, HTTP, Flyway, and PostgreSQL integration tests. |
 
 The browser uses relative `/api` URLs. In Sprint 1 local development, Vite runs on `127.0.0.1:5173` and proxies `/api` requests to Spring Boot on `127.0.0.1:8080` without stripping `/api`. Running `npm run build` and building the backend executable JAR serve as build-verification checks; bundling and serving `frontend/dist` from the Spring Boot JAR (with a non-`/api` SPA fallback route) is deferred beyond Sprint 1. Keep the browser on one origin, bind both servers to `127.0.0.1`, do not enable wildcard CORS, and handle browser routes in React. No public deployment is in scope.
@@ -46,25 +46,26 @@ FlingoCard/
   frontend/
     package.json, package-lock.json, tsconfig.json, vite.config.ts
     src/
-      App.tsx                         browser routes
-      pages/                          collection, editor, study
-      components/                     shared form, card, inline delete confirmation
-      services/api.ts                 JSON requests, Cookie CSRF, ApiError mapping
-      types/flashcard.ts              DTO and ApiError TypeScript types
-      styles/                         local styles
+      App.tsx                         browser routes (including /organize and scoped /flashcards, /study)
+      pages/                          collection, editor, generate/review, organize groups, study
+      components/                     shared form, card, inline delete confirmation & organize panel
+      services/api.ts                 JSON requests, Cookie CSRF, strict write receipts, ApiError mapping
+      types/                          flashcard and organization DTO TypeScript types
+      utils/organization.ts           strict ?scope= parsing, membership filtering, and group counts
+      styles/                         local styles (Blue Hour Lemon)
   backend/
     pom.xml, mvnw, mvnw.cmd
     src/main/java/com/flingocard/
       FlingoCardApplication.java
-      controller/                     REST endpoints and @RestControllerAdvice ApiError mapping
-      dto/                            FlashcardRequest record, FlashcardResponse, list and ApiError bodies
-      service/FlashcardService.java   rules, normalization, transactions
-      repository/FlashcardRepository.java
-      model/Flashcard.java            JPA entity
-      config/                         local web, security (Cookie CSRF), and error configuration
+      controller/                     REST endpoints (FlashcardController, OrganizationController, AiController, SystemController) and ApiExceptionHandler
+      dto/                            request/response records and ApiError
+      service/                        FlashcardService, OrganizationService, AiGenerationService, DraftResponseParser, DeepSeekDraftProvider
+      repository/                     Flashcard, Folder, Deck, Category Spring Data repositories
+      model/                          Flashcard, Folder, Deck, Category JPA entities
+      config/                         web, security (Cookie CSRF), and AI configuration
     src/main/resources/
       application.properties
-      db/migration/                    Flyway V1 schema and V2 example sentence Pinyin
+      db/migration/                    Flyway V1 schema, V2 example sentence Pinyin, and V3 organization groups
     src/test/                         unit, MockMvc, and Testcontainers integration tests
   docker-compose.yml                  one service: postgres (dev only)
   .env.example                        placeholders for local database settings
@@ -262,3 +263,32 @@ Retain `{ code, message, fieldErrors }` for every failure. Only validation error
 | `504 AI_TIMEOUT` | Provider exceeded the 30-second deadline, whether headers were delayed or the body stalled after its first byte | Keep the prompt. No automatic retry. |
 
 Verify the boundaries with the [Sprint 2 checks](Sprint.md#sprint-2-acceptance-checks) and [Sprint 2.1 checks](Sprint.md#stabilization-acceptance-checks): capture outbound data with the fake, test rollback and true post-commit response loss against disposable PostgreSQL, and use loopback HTTP fixtures for provider timeout checks. The one approved live `A22` smoke test was completed in Sprint 2 and its approval is consumed; do not repeat it or include it in automated suites without new explicit owner authorization.
+
+## Sprint 3 organization contract
+
+**Implemented in Sprint 3 ([US-15–US-19](Sprint.md#sprint-3-backlog)).** Keep the loopback-only stack, the seven-field flashcard requests and responses, the unfiltered count and text search contract, and the AI generation and batch receipt contracts unchanged. Organization is PostgreSQL data, not browser storage, and never goes to DeepSeek.
+
+### Flyway V3
+
+- Leave V1 and V2 untouched. Add `folders`, `decks`, and `categories` with `BIGINT GENERATED ALWAYS AS IDENTITY` IDs, display names, non-blank `CHECK` constraints, and database-enforced unique `comparison_key` columns per type. Reject any ISO control character (`Character.isISOControl` / Unicode category `Cc`) anywhere in the raw input before trimming, then trim surrounding non-control Unicode whitespace (`String.strip()`), enforce `1–80` Unicode code points (`codePointCount`, not UTF-16 `char` length/`@Size`), and preserve display spelling and tone marks. For comparison, lowercase with `Locale.ROOT` and normalize to NFC; size `comparison_key` (and `name`) as `TEXT` or `VARCHAR(255)` — never `VARCHAR(80)` — because `Locale.ROOT` lowercasing and normalization can expand length (such as `İ`). Deck names are unique across folders; reserve the comparison key `'unfiled'` for deck names in both Java validation (`400 VALIDATION_ERROR` with `fieldErrors.name`) and PostgreSQL (`CHECK (comparison_key <> 'unfiled')` on `decks`).
+- Add nullable `decks.folder_id → folders.id` and `flashcards.deck_id → decks.id` with `ON DELETE SET NULL`. A null folder means a top-level deck; a null deck means Unfiled. Add `flashcard_categories(flashcard_id, category_id)` with a composite primary key. Cascades from card or category deletion remove corresponding join rows only. Index both nullable foreign keys and the category-first join lookup `(category_id, flashcard_id)`.
+- Do not rewrite existing cards or seed groups. Existing cards retain IDs, content, language, timestamps, and order and start with no assignments. New manual and atomic AI batch saves do likewise. Ordinary content updates must preserve assignment; organization writes must not modify `flashcards.created_at`, `flashcards.updated_at`, vocabulary fields, or collection order.
+- Use the existing migrator and runtime roles. Test both a clean install and a dedicated Testcontainers populated V2 → V3 upgrade (migrating to V2, inserting Unicode cards as `flingocard_app`, upgrading to V3 as `flingocard_migrator`, and verifying preserved rows). Verify table ownership and runtime privileges across all six V3 tables (`categories`, `decks`, `flashcard_categories`, `flashcards`, `flyway_schema_history`, `folders`), including continued denial of Flyway metadata access. Document `pg_dump` / `pg_restore` backup and restore instructions in the [startup guide](../README.md) before upgrading the learner database; do not reset its volume.
+
+### REST endpoints
+
+| Method and path | Request and response |
+| --- | --- |
+| `GET /api/organization` | `200` with `{folders, decks, categories, assignments}` in deterministic order (`comparison_key ASC, id ASC` for groups; `flashcard_id ASC` for assignments; ascending sorted `categoryIds`). Groups contain `id` and `name`; decks also contain nullable `folderId`. Assignments contain `flashcardId`, nullable `deckId`, and distinct `categoryIds`. Omit cards with no assignments. New collections return empty arrays. |
+| `POST /api/folders`, `/api/decks`, `/api/categories` | Accept `{name}` or `{name, folderId}` for decks. Return `201` and the created group. |
+| `PUT /api/folders/{id}`, `/api/decks/{id}`, `/api/categories/{id}` | Replace editable group properties; exclude the target `id` (`comparison_key = ? AND id <> ?`) in uniqueness checks so self-renames and deck moves succeed. Return `200` and the saved group. A null `folderId` moves a deck to the top level. |
+| `DELETE /api/folders/{id}`, `/api/decks/{id}`, `/api/categories/{id}` | Apply the non-destructive relationship rules in one transaction. Return `204` with no body. |
+| `PUT /api/flashcards/{id}/organization` | Require `{deckId, categoryIds}` with non-null `categoryIds`, no `null` elements, no duplicates, and positive IDs. Validate every reference and execute `UPDATE flashcards SET deck_id = ?`, `DELETE FROM flashcard_categories WHERE flashcard_id = ?`, and `INSERT` new join rows in deterministic SQL order inside one `@Transactional` method without changing `created_at` or `updated_at`; `{deckId:null, categoryIds:[]}` clears the assignment and returns `200` with `{"flashcardId": id, "deckId": null, "categoryIds": []}`. |
+
+Use the existing Cookie CSRF flow, `404 NOT_FOUND` for missing or non-numeric path IDs, and uniform `ApiError`. Return `400 VALIDATION_ERROR` (with `fieldErrors`) for invalid input, reserved deck name `Unfiled`, or missing/null/duplicate/non-positive `categoryIds` (or non-positive `deckId`), `404 NOT_FOUND` for missing targets or references (including concurrent foreign-key deletion PostgreSQL SQLState `23503`), and `409 NAME_CONFLICT` with `fieldErrors.name` for duplicate group names (including PostgreSQL unique violation SQLState `23505`, while other non-validation errors retain `fieldErrors: {}` and unexpected database/trigger failures return `500 INTERNAL_ERROR`). Rejected replacements must leave the original assignment intact. Keep form edits on rejection. In the frontend API client, every Sprint 3 write must use `redirect: 'error'`, verify the exact expected status (`201`, `200`, or bodyless `204`) and response JSON shape, and throw `UnconfirmedWriteError` on lost connections, redirects, unexpected statuses, or malformed bodies; report uncertain outcomes as unconfirmed with a read-only refresh to check it, and never automatically resend a write. Refresh a rejected CSRF token only on the next deliberate attempt.
+
+### Shared Browse and Study membership
+
+Load organization separately with bounded queries (`GET /api/organization`); do not add per-card requests. Use `GET /api/flashcards?q=…` for ordered text matches and the unfiltered collection total. `/study` (Study all, when `scope` is omitted) must **not** call `GET /api/organization`, keeping unfiltered Study independent of organization read failures. Parse `?scope=` strictly: accept only `unfiled` or `^(deck|folder|category):([1-9]\d*)$` with a safe positive integer, treating empty `?scope=`, duplicate `?scope=`, `?scope=all`, leading zeros, or malformed values as an invalid scope rather than falling back to all cards or Study all. Build lookup maps once and use the same membership logic for Browse and scoped Study. Folder membership comes from its decks. Derive group counts from assignments, clamping Unfiled at `Math.max(0, total - assignedToDeckCount)`. Intersection with search results preserves card order.
+
+For scoped Study, read cards without `q` and use only the requested membership. Ignore superseded requests, refresh both `GET /api/flashcards` and `GET /api/organization` after card create/delete as well as confirmed organization changes, keep Create/Edit/Delete returning to unfiltered `/flashcards`, and distinguish malformed or missing scopes from valid empty groups. A failed organization read blocks scoped views and assignment until retry, not unfiltered CRUD, text search, or Study all. See the [Sprint 3 screen behavior](Design.md#sprint-3-organization-and-scoped-study).

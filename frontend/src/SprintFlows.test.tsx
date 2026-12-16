@@ -3,13 +3,13 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
-import { ApiError, UnconfirmedWriteError, createFlashcard, deleteFlashcard, getAiStatus, getFlashcard, listFlashcards, updateFlashcard } from './services/api';
+import { ApiError, UnconfirmedWriteError, createFlashcard, deleteFlashcard, getAiStatus, getFlashcard, getOrganization, listFlashcards, updateFlashcard } from './services/api';
 import type { Flashcard } from './types/flashcard';
 
 vi.mock('./services/api', async (importOriginal) => ({
   ...await importOriginal<typeof import('./services/api')>(),
   createFlashcard: vi.fn(), deleteFlashcard: vi.fn(), getAiStatus: vi.fn(), getFlashcard: vi.fn(),
-  listFlashcards: vi.fn(), updateFlashcard: vi.fn(),
+  getOrganization: vi.fn(), listFlashcards: vi.fn(), updateFlashcard: vi.fn(),
 }));
 
 const sentencePinyin = 'Wǒ měitiān xuéxí Zhōngwén.';
@@ -34,6 +34,7 @@ function show(path: string) {
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(getAiStatus).mockResolvedValue({ enabled: false });
+  vi.mocked(getOrganization).mockResolvedValue({ folders: [], decks: [], categories: [], assignments: [] });
   vi.mocked(listFlashcards).mockResolvedValue({ items: [green, water, study], total: 3 });
   vi.mocked(getFlashcard).mockResolvedValue(study);
 });

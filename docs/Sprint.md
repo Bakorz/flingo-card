@@ -1,3 +1,93 @@
+# FlingoCard — Sprint 3: Decks, folders, and categories
+
+**Status:** Complete; A31–A40 verified · **Capacity:** Five working days for one developer · **Shipped records:** [Sprint 2.1](#flingocard--sprint-21-stabilization) · [Sprint 2](#sprint-2-record) · [Sprint 1](#sprint-1-record)
+
+**Goal:** Organize saved Mandarin cards without copying them, then study exactly one folder, deck, or category offline. Keep **Study all** and the existing manual and AI save flows working as before.
+
+## Sprint 3 backlog
+
+| ID | Priority | Learner outcome | Acceptance |
+| --- | --- | --- | --- |
+| US-15 | Must | Upgrade without losing cards or changing their order. Existing cards start Unfiled with no categories. | A31 |
+| US-16 | Must | Create, rename, and safely delete folders, decks, and categories; move a deck between folders or to the top level. | A32–A33 |
+| US-17 | Must | Move a saved card to one deck or Unfiled and assign multiple categories without changing its vocabulary. | A34–A35 |
+| US-18 | Must | Browse one group at a time, combine it with search, and return to the same view after refresh or browser navigation. | A36, A38 |
+| US-19 | Must | Study an entire selected group, or explicitly study all cards, without saving session progress. | A37–A38 |
+| Release | Required | Verify accessibility, offline operation, and earlier release behavior. | A39–A40 |
+
+**Scope:** Folders are one level deep and contain decks, not cards. Decks can sit at the top level; each card belongs to at most one deck. Categories label cards across decks. **Unfiled** is the built-in view of cards without a deck. New manual and AI saves start unfiled with no categories; organize cards individually after saving. Removing a folder moves its decks to the top level; removing a deck unfiles its cards and preserves categories; removing a category removes only its assignments. These operations never delete vocabulary.
+
+**Deferred:** Nested folders, cards shared across decks, bulk edits, drag-and-drop, custom ordering, multiple simultaneous group filters, assignment during manual entry or AI review, AI classification, scoring, study history, and spaced repetition. No sample data, new dependency, or external service is needed.
+
+## Sprint 3 schedule
+
+- [x] **Day 1 — US-15:** Add forward-only Flyway V3 (`TEXT` `comparison_key`, non-blank and reserved `Unfiled` deck checks), organization persistence, and deterministically ordered read model. Exercise both empty install and a dedicated Testcontainers V2 → V3 populated upgrade under the existing migrator/app roles across all six V3 tables. Exit: A31.
+- [x] **Day 2 — US-16:** Add code-point and ISO control-character name validation, `400 VALIDATION_ERROR` for reserved `Unfiled`, `409 NAME_CONFLICT` (`fieldErrors.name`) / SQLState `23505`/`23503` mapping, and transactional writes. Build one **Manage groups** page with folder `decks · cards` counts, inline `fieldErrors.name`, explicit deletion consequences, strict write receipts, and unconfirmed-write recovery. Exit: A32–A33.
+- [x] **Day 3 — US-17:** Add atomic assignment replacement in deterministic SQL order without changing `created_at` or `updated_at`, plus strict `api.ts` receipt validation (`redirect: 'error'`, exact status/shape). Build an inline **Organize** panel (mutually exclusive with Delete across cards) showing saved names, preserving choices on rejection, and offering read-only refresh on unconfirmed outcomes. Exit: A34–A35.
+- [x] **Day 4 — US-18 and US-19:** Add shared membership logic with strict `?scope=` parsing, folder card counts in the Browse selector, URL-backed scope/search, dual refresh on card create/delete, Create/Edit/Delete returning to `/flashcards`, `/study` skipping `GET /api/organization`, scoped Study heading/return path, and distinct empty/error/invalid-scope precedence. Exit: A36–A38.
+- [x] **Day 5 — Release:** Run integrated, accessibility, and prior-sprint regression checks. Fix blockers and record actual evidence in the verification section. Exit: A39–A40 and all required story checks.
+
+Write tests alongside each story. Group management and migration are the largest new pieces; use native controls and one management page.
+
+## Sprint 3 demo
+
+Use disposable PostgreSQL with synthetic cards only. Create **HSK 1** with **Lesson 1** and **Lesson 2** inside it. File `水 · shuǐ · water` in Lesson 1 and `茶 · chá · tea` in Lesson 2. Label both **Drinks** and 水 **Nouns**; leave `绿 · lǜ · green` unfiled. Browse Drinks and search `shui`: only 水 matches, but **Study Drinks (2)** rehearses both cards. Study Lesson 1 for 水 alone, HSK 1 for 水 and 茶, or **Study all** for all three. Move 水 to Lesson 2 and reload to see the same card with both labels intact. Remove Lesson 2 and verify its vocabulary remains available under Unfiled.
+
+## Sprint 3 acceptance checks
+
+All Sprint 3 acceptance checks passed on the `feat/sprint-3-organization` branch after the final application edit. Checks used disposable Testcontainers and ephemeral Docker PostgreSQL 17 fixtures; no learner volume was modified.
+
+| ID | Pass condition |
+| --- | --- |
+| A31 | Fresh install and populated V2 → V3 upgrade work. Preserve card IDs, seven fields, timestamps, language, count, and newest-first order. Existing cards appear in Unfiled without categories. Verify migrator ownership and runtime privileges. |
+| A32 | Create and rename each group type; move a deck between folders and the top level. Reject blank, overlength, control-character, duplicate equivalent, and reserved deck names. Preserve Chinese names and distinct accents. |
+| A33 | Cancel each deletion with no mutation, then confirm separately. Folder removal keeps its decks, deck removal keeps its cards and categories, category removal removes only its links, and deleting a card cleans up only its own links. |
+| A34 | File 水 in Lesson 1 with two categories, move it, remove a category, and unfile it. Reload after each write. Ordinary card edits preserve assignments; organizing does not duplicate or reorder cards or change vocabulary. |
+| A35 | Reject a stale reference, duplicate category ID, and missing CSRF token. Inject a database failure midway through replacement and verify full rollback. Drop a committed response and verify honest uncertainty, retained selections, read-only recovery, and no write replay. |
+| A36 | Browse all supported scopes. Verify counts, ordering, `shui` matching `shuǐ`, independent clear actions, refresh, and Back/Forward. No duplicated cards. |
+| A37 | Study Lesson 1 for 水 only, HSK 1 and Drinks for 水 and 茶 once each, Unfiled for 绿, and Study all for all three despite a group or text filter. Shuffle stays within scope and a new visit sees changes made since the last session. |
+| A38 | Cover zero, one, and many cards, invalid or deleted scopes, failed reads, and superseded responses. No false empty state, accidental all-card session, exposed answer before reveal, or `1 of 0`. Unfiltered actions remain usable when organization data fails to load. |
+| A39 | Complete management, assignment, search, and study with keyboard and pointer at 320 px, desktop, and 200% zoom. Verify names, focus, announcements, contrast, wrapping, and no horizontal overflow. |
+| A40 | Run backend `./mvnw verify`, frontend `npm test` and `npm run build`, and integrated offline checks with AI disabled and `fake-ai`. Verify manual and AI saves start unfiled, batch saves remain atomic, and applicable A1–A21 and A23–A30 behaviors still pass. Do not repeat the live A22 check. |
+
+## Sprint 3 definition of done
+
+- [x] Record evidence for A31–A40, including actual commands, failures, skips, and limitations. Do not count historical results as Sprint 3 evidence.
+- [x] Test both clean install and populated V2 → V3 upgrade on disposable Testcontainers PostgreSQL. Update both the [table inventory assertion](../backend/src/test/java/com/flingocard/BatchFlashcardPostgresIT.java#L200-L212) and the [ownership and privilege assertion](../backend/src/test/java/com/flingocard/FlashcardPostgresIT.java#L57-L89) (alongside [OrganizationUpgradePostgresIT](../backend/src/test/java/com/flingocard/OrganizationUpgradePostgresIT.java) and [OrganizationPostgresIT](../backend/src/test/java/com/flingocard/OrganizationPostgresIT.java)) to verify all six V3 tables (`categories`, `decks`, `flashcard_categories`, `flashcards`, `flyway_schema_history`, `folders`), retaining the guard against persisted prompts, drafts, or study history.
+- [x] Document `pg_dump` / `pg_restore` backup and restore instructions in the [startup guide](../README.md#backup-and-restore-pg_dump--pg_restore) before applying V3 to real learner data. Never reset the learner's volume or use it as a test fixture.
+- [x] Reconcile the [startup guide](../README.md), [PRD](PRD.md), [design](Design.md), [architecture](Architecture.md), [contributor guide](Agents.md), and [index](README.md) with the verified build. Run a local link audit and `git diff --check`. No commit or push without separate instruction.
+
+## Sprint 3 verification
+
+**Status:** Complete; A31–A40 pass on branch `feat/sprint-3-organization`. Historical Sprint 1, Sprint 2, and Sprint 2.1 sections below remain unchanged.
+
+### Release checks
+
+- **Backend (`./mvnw -B -ntp -o verify` under JDK 21, live provider vars unset):** Passed **184 Surefire tests** (`DraftResponseParserTest` 63, `DeepSeekDraftProviderTest` 36, `FlashcardApiTest` 31, `AiApiTest` 20, `AiGenerationServiceTest` 16, `OrganizationApiTest` 9, `OrganizationNameNormalizerTest` 8, `FlashcardRequestTest` 1) and **13 Failsafe Testcontainers ITs** against ephemeral PostgreSQL 17 (`FlashcardPostgresIT` 6, `BatchFlashcardPostgresIT` 3, `OrganizationPostgresIT` 2, `OrganizationUpgradePostgresIT` 1, `AiPostgresIT` 1) with zero failures, errors, or skips.
+- **Frontend (`npm test` then `npm run build`):** Passed **107 Vitest tests across 7 files** (`api.test.ts` 36, `GenerateDrafts.test.tsx` 27, `SprintFlows.test.tsx` 20, `App.test.tsx` 10, `BrowseAndStudyScope.test.tsx` 7, `OrganizePage.test.tsx` 4, `OrganizeCard.test.tsx` 3), TypeScript checking (`tsc --noEmit`), and the Vite production build with zero failures or skips.
+- **Browser release fixes verified:** Day 5 CSS verification identified and fixed three defects before re-running the full browser matrix and frontend suite: added `#BBCBFF` chevron contrast and Forced Colors `appearance: auto` fallback for native `<select class="form-select">`, styled `<button class="card-edit">` cleanly with `>= 44 × 44` CSS-pixel target minimums (`min-inline-size: 2.75rem`) across `Edit`/`Organize`/`Delete`, and added `overflow-wrap: anywhere` / `max-inline-size: 100%` wrapping so 80-character unbroken group names reflow without horizontal overflow.
+- **Integrated Chromium checks (desktop `1280×900`, `320×720`, and native 200% zoom CSS width `1280→640`, DPR `1→2`, `visualViewport.scale=1`):** Executed against the compiled Spring Boot JAR, `frontend/dist`, and an ephemeral PostgreSQL 17 container in both **AI disabled** and **`fake-ai`** modes with zero external HTTP(S)/WebSocket requests, zero page errors, zero prompt/draft/trigger/organization strings in backend logs, verified WCAG text/control/focus contrast (`>= 4.5:1` text, `>= 3:1` borders), and zero horizontal overflow or sub-44 px action targets.
+- **Migration & documentation audit:** `git diff --check` exited clean (`0`); `V1__initial_schema.sql`, `V2__add_example_sentence_pinyin.sql`, and Sprint 1/2/2.1 records in `docs/Sprint.md` remain unchanged; all local Markdown links, anchors, and line-range citations audited valid. Changes remain uncommitted on `feat/sprint-3-organization` (no push).
+
+### Acceptance results
+
+| Check | Result |
+| --- | --- |
+| A31 | **Pass.** Both clean V1 → V3 installs (`FlashcardPostgresIT`, `BatchFlashcardPostgresIT`) and populated V2 → V3 upgrade (`OrganizationUpgradePostgresIT`) preserved exact IDs, seven fields, timestamps, `language_code`, count, and newest-first order, initialized pre-existing cards as Unfiled with no categories, enforced V3 `CHECK` constraints, and verified `flingocard_migrator` ownership and `flingocard_app` DML privileges across all six tables while denying `flyway_schema_history`. |
+| A32 | **Pass.** `OrganizationNameNormalizerTest`, `OrganizationApiTest`, `OrganizationPostgresIT`, `OrganizePage.test.tsx`, and Chromium verified creating, renaming, moving decks between folders and `No folder`, Chinese names, distinct accents (`xué`/`xuě`), NFC/case equivalence conflicts (`409 NAME_CONFLICT` + inline `fieldErrors.name`), reserved deck `Unfiled` (`400 VALIDATION_ERROR` + inline `fieldErrors.name`), raw ISO control-char rejection before trimming, and 80- vs 81-code-point limits. |
+| A33 | **Pass.** Verified `Escape` and `Cancel` (Cancel focused first, trigger focus restored on close, zero API mutation) and confirmed deletions refocusing section `<h2>` headings: folder delete moved decks to top level (`No cards will be deleted`), deck delete unfiled cards keeping categories, category delete removed only links leaving `created_at`/`updated_at` untouched, and card deletion removed only that card's links. |
+| A34 | **Pass.** Verified inline **Organize** panel (`flashcard_id`, sorted `categoryIds`, clear body `{deckId: null, categoryIds: []}`), saved group tags without disturbing card `<dl>` Details, ordinary `PUT /api/flashcards/{id}` edits preserving assignments, and organization writes leaving timestamps, vocabulary, and card order unchanged. |
+| A35 | **Pass.** Verified `404` stale references, `400` duplicate/invalid category/deck IDs, `403` missing CSRF, mid-replacement PostgreSQL trigger rollback of both `flashcards.deck_id` and `flashcard_categories` (`OrganizationPostgresIT`), and live Chromium post-commit dropped `PUT /api/flashcards/{id}/organization` response staying unconfirmed with selections preserved and **Refresh collection** reading state without replay. |
+| A36 | **Pass.** Verified Browse **Unfiled**, folder (with card counts matching `Study HSK 1 (2)`), qualified deck, and category filters combined with `shui` search, explicit submit (no `<select>` auto-submit), independent **Clear search** / **All cards**, reload & browser Back/Forward restoration, Create/Edit/Delete returning to `/flashcards` with dual refresh, and heading focus when moving a card out of active scope. |
+| A37 | **Pass.** Verified scoped `/study?scope=...` (Lesson 1, HSK 1, Drinks, Unfiled), `Study — <group>` heading with Hanzi-only prompt cards, hidden answer prior to reveal, in-scope shuffle, validated `/flashcards...` Back links (rejecting `//...`), and **Study all** (`/study`) making zero `GET /api/organization` calls even when group filters or text search are active. |
+| A38 | **Pass.** Verified 0/1/many card collections, invalid/deleted scopes evaluated before empty collection states, empty-group vs search-no-match distinction when both `scope` and `q` are active, superseded-response cancellation, zero `1 of 0`, and unfiltered CRUD/search/**Study all** usability under `500` `/api/organization` failures. |
+| A39 | **Pass.** Verified keyboard and pointer completion across `/organize`, Browse filters, inline **Organize**, and scoped Study in desktop (`1280×900`), `320×720`, and native Chromium 200% zoom (`1280→640`, `visualViewport.scale=1`) with passing contrast, visible focus rings, `>= 44 px` action targets, 80-char wrapping (`overflow-wrap: anywhere`), and zero horizontal overflow. |
+| A40 | **Pass.** Backend `./mvnw -B -ntp -o verify` (184 unit/API + 13 Postgres ITs), frontend `npm test && npm run build` (107 tests + clean bundle), and offline AI-disabled & `fake-ai` integrated Chromium checks passed; manual & AI batch saves started unfiled, atomic batch rollback preserved cards and assignments, and A1–A21 / A23–A30 remained green without repeating live `A22`. |
+
+**Remaining limitations:** Live DeepSeek (`A22`) remains a historical Sprint 2 record and was not repeated. Browser verification ran in headless Chromium (desktop, 320 px viewport, and native 200% page zoom via local extension) and Vitest/jsdom rather than physical mobile hardware or a spoken screen reader. Release code and documentation updates stay uncommitted on `feat/sprint-3-organization` awaiting owner review.
+
+---
+
 # FlingoCard — Sprint 2.1 stabilization
 
 **Status:** Complete; A23–A30 verified · **Estimate:** 3 development days for one developer · **Previous releases:** [Sprint 2](#sprint-2-record) · [Sprint 1](#sprint-1-record)
